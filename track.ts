@@ -1,0 +1,130 @@
+import { sky, cat, roof, prop, type C } from "./art";
+import { festival, festivalProp, carriedFish } from "./festival";
+import { adorn } from "./wardrobe";
+import { prankAura, parcelFlight, unpackBurst } from "./parcelArt";
+import type { Race } from "./server";
+type Frame = ReturnType<Race["snapshot"]>;
+type Player = Frame["players"][number];
+const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+
+export function scenery(
+  c: C,
+  frame: Frame,
+  base: number,
+  cam: number,
+  t: number,
+  feast: boolean,
+  showLandings: boolean,
+) {
+  const { width: w, height: h } = c.canvas;
+  const { party } = frame;
+  sky(c, w, h, cam, t);
+  // 保留原有每 500 米变换街区的昼夜色调。
+  const zone = Math.max(0, Math.floor((cam + w * 0.28) / 2500)) % 3;
+  if (zone) {
+    c.fillStyle = zone === 1 ? "#07126767" : "#00798252";
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 52; i++) {
+      const x = (((i * 53 - cam * 0.34 - t * 12) % w) + w) % w;
+      c.fillStyle = "#e3fff99a";
+      c.fillRect(
+        Math.round(x),
+        Math.round((i * 137 + t * 28) % h),
+        1,
+        zone === 1 ? 3 : 1,
+      );
+    }
+  }
+  festival(
+    c,
+    w,
+    h,
+    cam,
+    t,
+    party.kind,
+    party.target ? party.fed / party.target : 0,
+    feast,
+    false,
+  );
+  for (const p of frame.platforms) {
+    const x = p.x / 2 - cam,
+      y = base - p.y / 2;
+    if (x > w || x + p.w / 2 < 0) continue;
+    roof(c, x, y, p.w / 2 + 1, h);
+    if (showLandings && x > -50 && x < w) {
+      c.fillStyle = "#4af2cf";
+      c.fillRect(Math.round(x), Math.round(y), 50, 3);
+      c.fillStyle = "#162043";
+      for (let j = 0; j < 3; j++)
+        c.fillRect(
+          Math.round(x) + 20 + j * 2,
+          Math.round(y) + 4 + j * 2,
+          11 - j * 4,
+          2,
+        );
+    }
+  }
+  // 靠近或重叠时，障碍与唯一的金鱼王都要看得清。
+  const fish = frame.objects.find((o) => o.type === "fish");
+  for (const o of frame.objects) {
+    const x = o.x / 2 - cam,
+      y = base - o.y / 2;
+    if (x < -55 || x > w + 55 || o.type === "fish") continue;
+    if (o.type === "rice" || o.type === "moon" || o.type === "heart")
+      festivalProp(c, x, y, o.type, t);
+    else prop(c, x, y, o.type, t);
+  }
+  if (fish) festivalProp(c, fish.x / 2 - cam, base - fish.y / 2, "fish", t);
+}
+
+export function runnerSprite(
+  c: C,
+  frame: Frame,
+  p: Player,
+  x: number,
+  y: number,
+  t: number,
+) {
+  if (!reduce.matches && (p.boost || p.dash || p.diving)) {
+    c.fillStyle = p.diving ? "#57ffe1" : "#fff198";
+    for (let i = 0; i < 4; i++) {
+      if (p.diving)
+        c.fillRect(
+          Math.round(x - 7 + i * 4),
+          Math.round(y - 25 - (i % 2) * 9),
+          1,
+          11,
+        );
+      else
+        c.fillRect(
+          Math.round(x - 16 - i * 4),
+          Math.round(y - i * 4 - 2),
+          12,
+          1,
+        );
+    }
+  }
+  if (p.shield || p.slow || p.dash) {
+    c.beginPath();
+    c.arc(x, y - 10, 17, 0, Math.PI * 2);
+    c.fillStyle = p.slow ? "#5adfff88" : "#fff7a460";
+    c.fill();
+    c.strokeStyle = p.slow ? "cyan" : "#fff498";
+    c.stroke();
+  }
+  cat(c, x, y, p.color, 1, p.vy ? 1 : Math.floor(t * 10) % 2);
+  adorn(c, x, y, 1, p.cosmetic);
+  prankAura(c, p, x, y, t);
+  if (p.burst > 0) unpackBurst(c, x, y, p.burst);
+  if (p.incoming)
+    parcelFlight(
+      c,
+      p.incoming.kind,
+      x,
+      y,
+      t,
+      p.incoming.remaining,
+      p.incoming.returned,
+    );
+  if (p.id === frame.party.carrier) carriedFish(c, x, y, t, frame.party.guard);
+}

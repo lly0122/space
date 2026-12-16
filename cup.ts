@@ -1,4 +1,5 @@
 import { drawMap } from "./minimap";
+import { themes } from "./night";
 import type { Race } from "./server";
 type Frame = ReturnType<Race["snapshot"]>;
 type Player = Frame["players"][number];
@@ -11,10 +12,22 @@ const bar = cup.querySelector<HTMLElement>("i")!;
 const result = document.querySelector<HTMLElement>("#finish")!;
 const goal = document.querySelector<HTMLElement>("#goal")!;
 const combo = document.querySelector<HTMLElement>("#combo")!;
-const best = (mode: number) =>
-  Number(localStorage.getItem("best-" + mode)) || 0;
+type Kind = Frame["party"]["kind"];
+const best = (mode: number, kind?: Kind) =>
+  Number(localStorage.getItem("best-" + (kind ? kind + "-" : "") + mode)) || 0;
 export function records() {
-  return modes.map((name, i) => name + " " + (best(i) || "—")).join("　");
+  const rows: (number | string)[][] = (Object.keys(themes) as Kind[]).map(
+    (kind) => [themes[kind].name, ...modes.map((_, i) => best(i, kind) || "—")],
+  );
+  if (modes.some((_, i) => best(i)))
+    rows.push(["旧版", ...modes.map((_, i) => best(i) || "—")]);
+  return (
+    "<table><thead><tr><th>主题</th><th>标准</th><th>金币×2</th><th>精准×2</th></tr></thead><tbody>" +
+    rows
+      .map((row) => "<tr><td>" + row.join("</td><td>") + "</td></tr>")
+      .join("") +
+    "</tbody></table>"
+  );
 }
 export function cupRank(players: Player[], p: Player) {
   return 1 + players.filter((q) => q.score > p.score).length;
@@ -34,17 +47,16 @@ export function updateCup(
     result.textContent = "";
     return;
   }
-  drawMap(players, player, watching);
+  drawMap(players, player, watching, frame.party.carrier);
   const mode = (round - 1) % 3,
     seconds = Math.ceil(remaining);
   title.textContent = "第 " + round + " 轮 · " + modes[mode];
   timer.textContent = seconds + "s";
   bar.style.transform = "scaleX(" + remaining / 30 + ")";
   cup.classList.toggle("urgent", seconds <= 5);
-  const rank = cupRank(players, player);
   const gap = Math.max(...players.map((p) => p.score)) - player.score;
-  const target = gap ? "距榜首 " + gap + " 分" : rank === 1 ? "榜首" : "";
-  const record = best(mode);
+  const target = gap ? "距榜首 " + gap + " 分" : "积分榜首";
+  const record = best(mode, frame.party.kind);
   goal.textContent = watching
     ? "观战 · " + player.name
     : remaining > 26
@@ -64,8 +76,12 @@ export function updateCup(
     if (!watching && player.prevRank) {
       text += "　你第 " + player.prevRank + " 名 · " + player.prevScore + " 分";
       const last = (round + 1) % 3;
-      if (player.fullRound && player.prevScore > best(last)) {
-        localStorage.setItem("best-" + last, String(player.prevScore));
+      const kind = previous.party.kind;
+      if (player.fullRound && player.prevScore > best(last, kind)) {
+        localStorage.setItem(
+          "best-" + kind + "-" + last,
+          String(player.prevScore),
+        );
         text += "　新纪录！";
       }
     }

@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover"
     />
-    <title>喵星疾跑 · Cat Dash</title>
+    <title>喵星疾跑 · 屋顶夜市</title>
   </head>
   <body>
     <canvas id="scene"></canvas>
@@ -15,6 +15,7 @@
       <button id="invite" title="邀请好友">邀请好友</button>
       <button id="watch" hidden>观战</button>
       <div class="gap"></div>
+      <button id="album" title="夜市集章册与装扮">集章册</button>
       <button id="sound" aria-label="音效"></button
       ><button id="help" aria-label="玩法说明">?</button
       ><button id="full" aria-label="全屏"></button
@@ -36,12 +37,31 @@
             autocomplete="off"
           /><button type="button" id="shuffle" aria-label="随机昵称"></button>
         </div>
+        <div id="loadout" role="group" aria-label="选择整蛊快递">
+          <div><b></b><small></small></div>
+        </div>
         <button id="start" disabled>开始疾跑</button>
       </form>
+      <button id="replay" hidden>▶ 精彩回放</button>
     </main>
+    <nav id="preview" aria-label="夜市玩法预览">
+      <div id="slogan"></div>
+      <div>
+        <button data-preview="fish">
+          <canvas width="44" height="34"></canvas>金鱼争夺
+        </button>
+        <button data-preview="dragon">
+          <canvas width="44" height="34"></canvas>飞龙食堂
+        </button>
+        <button data-preview="moon">
+          <canvas width="44" height="34"></canvas>月球蹦床
+        </button>
+      </div>
+    </nav>
     <aside>
       <button class="heading" title="切换积分榜和距离榜">实时排名</button>
       <section></section>
+      <button id="rival" title="点击排行锁定对手，按 Q 切换">切换对手</button>
     </aside>
     <div id="cup" hidden>
       <div><b></b><time></time></div>
@@ -60,12 +80,45 @@
       <div id="zone"></div>
       <strong></strong><span></span>
       <div id="combo"></div>
+      <div id="objective">
+        <canvas width="44" height="34"></canvas>
+        <div><b></b><span></span></div>
+      </div>
+      <div id="unlock"></div>
     </div>
+    <div id="ballot" hidden>
+      <div></div>
+      <button><kbd>1</kbd><span></span><b></b></button>
+      <button><kbd>2</kbd><span></span><b></b></button>
+    </div>
+    <button id="cheer" hidden>♥ 撒爱心</button>
     <div id="msg"></div>
+    <div id="mail" hidden>
+      <canvas width="40" height="40"></canvas>
+      <div>
+        <b></b><span></span>
+        <div id="meter"><i></i></div>
+      </div>
+    </div>
     <footer>
-      <button data-act="jump"><kbd>Space</kbd> 跳跃 / 二段跳</button
+      <button data-act="jump">
+        <kbd>Space</kbd> <span>跳跃 / 二段跳</span></button
       ><button data-act="dash"><kbd>Shift</kbd> <span>冲刺</span></button
       ><button data-act="use"><kbd>E</kbd> <span>使用道具</span></button>
+      <div id="post">
+        <button data-act="sendGift" title="寄出整蛊快递，收到时可按同一键防守">
+          <kbd>F</kbd><canvas width="40" height="40"></canvas>
+          <span><b></b><small></small></span>
+        </button>
+        <button
+          data-act="cycleGift"
+          aria-label="切换整蛊快递"
+          title="切换快递（R）"
+        >
+          ↻<small>R</small>
+        </button>
+      </div>
+      <button data-act="dive"><kbd>↓</kbd> <span>急坠</span></button>
     </footer>
     <dialog>
       <button id="close" aria-label="关闭">×</button>

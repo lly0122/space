@@ -10,6 +10,12 @@ try {
     });
   const errors = [];
   const actions = [];
+  let snapshot;
+  a.on("websocket", (socket) =>
+    socket.on("framereceived", ({ payload }) => {
+      snapshot = JSON.parse(payload);
+    }),
+  );
   m.on("websocket", (socket) =>
     socket.on("framesent", ({ payload }) =>
       actions.push(JSON.parse(payload).type),
@@ -30,6 +36,13 @@ try {
     await p.goto(p === a ? "http://localhost:3210" : lan);
     await p.waitForSelector("#status.ok", { timeout: 5000 });
     await p.screenshot({ path: p === a ? "check.png" : "checkm.png" });
+    if (p === a) {
+      for (const kind of ["dragon", "moon", "fish"]) {
+        await p.click("[data-preview=" + kind + "]");
+        await p.waitForTimeout(130);
+        await p.screenshot({ path: "check-" + kind + ".png" });
+      }
+    }
     await p.click("#invite");
     lan = await p.inputValue("article input");
     console.log(lan);
@@ -77,6 +90,7 @@ try {
     touchPoints: [],
   });
   await m.tap("[data-act=jump]");
+  await m.tap("[data-act=dive]");
   await a.keyboard.press("Shift");
   await a.waitForTimeout(180);
   await a.screenshot({ path: "checkrun.png" });
@@ -85,6 +99,7 @@ try {
   assert.match(await m.innerText("[data-act=dash]"), /冷却/);
   assert.deepEqual(actions.filter((x) => x !== "join").sort(), [
     "dash",
+    "dive",
     "jump",
     "jump",
     "use",
@@ -122,19 +137,95 @@ try {
   assert.match(await observer.innerText("#gap"), /领跑者 · 领先/);
   assert.equal(await observer.locator(".row").count(), 4);
   await observer.screenshot({ path: "checkwatch.png" });
+  await observer.click("#cheer");
+  await observer.waitForSelector("#cheer:disabled", { timeout: 2000 });
+  await a.waitForTimeout(500);
+  assert(snapshot.party.cheer > 0);
+  await a.screenshot({ path: "check-heart.png" });
+  await a.waitForSelector("#ballot:not([hidden])", { timeout: 20000 });
+  await a.keyboard.press("2");
+  await m.tap("#ballot button:first-of-type");
+  await observer.click("#ballot button:nth-of-type(2)");
+  await a.waitForTimeout(400);
+  assert.deepEqual(snapshot.party.votes, [1, 2]);
+  await m.screenshot({ path: "check-vote.png" });
+  await m.setViewportSize({ width: 320, height: 568 });
+  await verifyLandscape();
+  await m.screenshot({ path: "check-small.png" });
+  for (const key of [
+    "[data-act=dash]",
+    "[data-act=use]",
+    "[data-act=sendGift]",
+    "[data-act=cycleGift]",
+    "[data-act=dive]",
+    "[data-act=jump]",
+    "#ballot button:first-of-type",
+    "#ballot button:last-of-type",
+  ]) {
+    const reachable = await m.locator(key).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(
+        document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+      );
+    });
+    assert(reachable, key);
+  }
+  await m.setViewportSize({ width: 844, height: 390 });
+  await a.keyboard.press("1");
+  await a.waitForTimeout(220);
+  assert.deepEqual(snapshot.party.votes, [2, 1]);
   await a.waitForSelector("#finish", { timeout: 36000 });
   await m.waitForSelector("#finish", { timeout: 2000 });
   assert.match(await a.innerText("#finish"), /夺冠.*你第/);
   assert.match(await m.innerText("#cup"), /金币双倍/);
-  assert.ok(await a.evaluate(() => Number(localStorage.getItem("best-0")) > 0));
+  assert.ok(
+    await a.evaluate(() => Number(localStorage.getItem("best-fish-0")) > 0),
+  );
   await a.screenshot({ path: "checkcup.png" });
+  assert.equal(snapshot.party.kind, "dragon");
+  await a.waitForTimeout(5400);
+  await a.screenshot({ path: "check-dragon-run.png" });
+  await m.screenshot({ path: "check-dragon-mobile.png" });
+  if (process.env.LONG_RUN) {
+    await a.waitForFunction(
+      () => document.querySelector("#objective b").textContent.includes("月球"),
+      null,
+      { timeout: 35000 },
+    );
+    await a.waitForTimeout(5100);
+    assert(snapshot.party.active);
+    assert.ok(
+      await a.evaluate(() => Number(localStorage.getItem("best-dragon-1")) > 0),
+    );
+    await a.keyboard.press("Space");
+    await a.waitForTimeout(200);
+    await a.keyboard.press("Space");
+    await a.waitForTimeout(200);
+    await a.keyboard.press("Space");
+    await a.waitForTimeout(120);
+    await a.screenshot({ path: "check-moon-run.png" });
+    await m.screenshot({ path: "check-moon-mobile.png" });
+  }
   await observer.click("#exit");
   await observer.waitForSelector("#start");
   await observer.close();
   await a.click("#exit");
+  await a.click("#replay", { timeout: 3500 });
+  await a.click(".transport button:last-of-type");
+  await a.click(".transport button:first-of-type");
+  await a.screenshot({ path: "check-replay.png" });
+  await a.click("#close");
+  await a.click("#album");
+  await a.click(".outfits button:nth-child(2)", { timeout: 3000 });
+  await a.screenshot({ path: "check-outfits.png" });
+  await a.click("#close");
   await m.waitForFunction(() => document.querySelectorAll(".row").length === 3);
   await m.tap("#exit");
   await m.waitForSelector("#start");
+  await a.click("#start");
+  await a.waitForSelector("#hud");
+  assert.equal(snapshot.players.find((p) => p.id === snapshot.id).cosmetic, 1);
+  await a.click("#exit");
   assert.deepEqual(errors, []);
 } finally {
   await b.close();

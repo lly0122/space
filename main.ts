@@ -1,4 +1,18 @@
+import { setMusic, syncMusic } from "./soundtrack";
+import { adorn, worn, wardrobe } from "./wardrobe";
+import { festival } from "./festival";
+import { scenery, runnerSprite } from "./track";
+import { preview, updateParty, initParty, partyKey, feastUntil } from "./night";
+import { capture, playClip } from "./replay";
 import { pin, pinned } from "./minimap";
+import {
+  initMail,
+  nextRival,
+  mailTarget,
+  selection,
+  updateMail,
+} from "./mailbox";
+import { inkSplash } from "./parcelArt";
 import "./index.css";
 import styles from "./game.module.less";
 document.body.classList.add(styles.game);
@@ -85,6 +99,8 @@ $(".heading").onclick = () => {
 };
 $("#watch").onclick = () => {
   watching = true;
+  setMusic(sound);
+  send("watch");
   void enterLandscape();
 };
 $("#shuffle").innerHTML = icon("shuffle");
@@ -119,9 +135,19 @@ $("#sound").onclick = () => {
   sound = !sound;
   localStorage.mute = sound ? "0" : "1";
   volume();
+  setMusic(sound);
   beep(400, 800);
 };
 let color = Number(localStorage.skin) || 0;
+let outfit = worn();
+$("#album").onclick = () => {
+  wardrobe(color);
+  dialog.showModal();
+};
+$("#replay").onclick = () => playClip(dialog);
+dialog.addEventListener("close", () => {
+  outfit = worn();
+});
 function avatar(el: HTMLCanvasElement, n: number) {
   const a = el.getContext("2d")!;
   a.clearRect(0, 0, 80, 66);
@@ -153,11 +179,14 @@ let state: Frame | undefined,
   at = 0,
   rankKey = "",
   me: Player | undefined;
+const rankRows = new Map<string, HTMLButtonElement>();
 const items = {
   boost: "加速",
   shield: "护盾",
   trap: "黏胶陷阱",
   ice: "冰冻",
+  mirror: "反射镜",
+  vacuum: "吸星铃",
   "": "使用道具",
 };
 function show(html: string) {
@@ -167,9 +196,21 @@ function show(html: string) {
 $("#close").onclick = () => dialog.close();
 $("#help").onclick = () =>
   show(
-    "<h2>怎么玩</h2>每轮 30 秒，积分最高者夺冠，赛道不停。<br>每米 1 分，金币 5 分，高空星星 30 分。<br>低空擦过尖刺得 20 分，每三连加速，受伤或掉坑断连。<br>蓝绿色箭头可加速，金币与精准双倍轮流登场。<p>小地图向右为前方，金圈标出自己。点击对手昵称锁定距离，再点取消。点榜头切换积分和距离。</p><b>本机各模式最高分</b><br>" +
+    `<h2>整蛊快递</h2>
+    点排行榜锁定对手，再点取消。按 Q 或点榜下昵称也能换人。未锁定时寄给前一名，领跑时寄给第二名。
+    <p><b>按 F 寄出，按 R 或点 ↻ 换包</b><br>
+    墨汁乌贼　泼墨让对手减速 3 秒<br>
+    浮空气球　下一跳飘得更高，可急坠脱身<br>
+    吸分磁铁　转走对手最多 35 分<br>
+    暴走发条　突然加速、高跳，小心帮人超车！</p>
+    <b>收到快递时，还是按 F 或点快递键</b><br>
+    提前按可减半，等进度条变金再按可退回。退回的快递不能再退。也能在到达时用冲刺或护盾挡掉。
+    <p><b>空中拆包</b>　原件变金时，在空中按 ↓ 或 S 急坠。墨汁拆出冰冻、气球拆出吸星铃、磁铁拆出反射镜、发条拆出加速。已有道具就保留它并加 20 分。先看落点，小心掉坑！</p>
+    <p>入场 3 秒后可寄出，冷却 9 秒。摘星、精准飞跃各缩短 1 秒。最后 2 秒封箱。换包不影响冷却。</p>
+    <h2>屋顶夜市</h2>` +
+      "<b>金鱼争夺</b>　碰到金鱼后每秒 +12，保护圈消失后可近身冲刺夺鱼。受伤、落坑会丢鱼。<p><b>飞龙食堂</b>　捡饭团 +8，喂饱飞龙全员 +30 并加速。</p><b>月球蹦床</b>　低重力三段跳，月亮 +6，间隔不超过两秒每连吃 5 枚再加 25 分。<p>倒数 12 至 2 秒，点选或按 1、2 投票决定下一轮。观战按 C 或点撒爱心，全场可捡，每颗 +10。</p><b>急坠（↓ 或 S）</b>　高空急坠，落在新屋顶青色标记上 +12，冲刺冷却减 1 秒。<p>退出后可看回放、穿戴集章册里的装扮。</p><h2>得分与操作</h2>每轮 30 秒，积分最高者夺冠，赛道不停。<br>每米 1 分，金币 5 分，高空星星 30 分。<br>低空擦过尖刺得 20 分，每三连加速，受伤或掉坑断连。<br>蓝绿色箭头可加速，金币与精准双倍轮流登场。<p>小地图向右为前方，金圈标出自己。点击对手昵称锁定距离，再点取消。点榜头切换积分和距离。</p><b>本机各模式最高分</b><br>" +
       records() +
-      "<p>完整参赛后记录成绩。</p><br>空格、点赛道或按右侧跳跃键起跳，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>冲刺（左下按钮或 Shift）</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>使用道具（左下按钮或 E）</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速前方对手，领先时攻击第二名<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
+      "<p>完整参赛后记录成绩。</p><br>空格、点赛道或按右侧跳跃键起跳，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>冲刺（左下按钮或 Shift）</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>使用道具（左下按钮或 E）</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速指定对手，目标跟随快递<br>◎ 吸星　4 秒内吸收附近的金币和星星<br>◇ 反射镜　6 秒内反弹一次冰冻或快递<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
   );
 $("#invite").onclick = () => {
   const url = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
@@ -191,7 +232,21 @@ $("#invite").onclick = () => {
 };
 function send(type: string) {
   if (ws.readyState === 1)
-    ws.send(JSON.stringify({ type, name: input.value, color }));
+    ws.send(
+      JSON.stringify(
+        type === "join"
+          ? {
+              type,
+              name: input.value,
+              color,
+              cosmetic: outfit,
+              prank: selection,
+            }
+          : type === "sendGift" || type === "use"
+            ? { type, target: mailTarget() || undefined }
+            : { type },
+      ),
+    );
 }
 $("form").onsubmit = (e) => {
   e.preventDefault();
@@ -201,12 +256,14 @@ $("form").onsubmit = (e) => {
   localStorage.nickname = input.value;
   localStorage.skin = color;
   joining = true;
+  setMusic(sound);
   void enterLandscape();
   send("join");
   beep(240, 900, 0.28);
 };
 $("#exit").onclick = () => {
   joining = false;
+  if (watching) send("unwatch");
   watching = false;
   pin("");
   leaveLandscape();
@@ -228,7 +285,10 @@ function update(frame: Frame) {
   $("#watch").hidden = !live || !!me;
   $("footer").hidden = watching;
   document.body.classList.toggle("watching", watching);
+  capture(frame, me?.id);
+  updateParty(frame, previous, me, watching);
   updateCup(frame, me, watching, previous, beep);
+  updateMail(frame, me, prev, watching);
   effects(frame, previous, me);
   $("main").hidden = !!me;
   $("#exit").hidden = $("#hud").hidden = !me;
@@ -240,15 +300,20 @@ function update(frame: Frame) {
   const rows = distanceBoard
     ? frame.players
     : [...frame.players].sort((a, b) => b.score - a.score);
-  const key = JSON.stringify([distanceBoard, frame.id, rows.map((p) => p.id)]);
+  // 只在名单变化时重建按钮，避免名次交替时吞掉正在进行的点名手势。
+  const key = JSON.stringify([frame.id, rows.map((p) => p.id).sort()]);
   if (key !== rankKey) {
     rankKey = key;
+    rankRows.clear();
     board.replaceChildren();
     rows.forEach((p) => {
       const row = document.createElement("button");
-      row.title = "点击锁定或取消距离追踪";
+      row.title = "点击锁定快递、冰冻和距离追踪，再点取消";
       row.onclick = () => {
-        if (me && !watching) pin(p === me || p.id === me.id ? "" : p.id);
+        if (me && state && !watching) {
+          pin(p.id === me.id ? "" : p.id);
+          updateMail(state, me, me, false);
+        }
       };
       row.className = "row" + (frame.id === p.id ? " me" : "");
       row.innerHTML =
@@ -257,12 +322,16 @@ function update(frame: Frame) {
         "</small><b></b>";
       avatar(row.querySelector("canvas")!, p.color);
       row.querySelector("span")!.textContent = p.name;
+      rankRows.set(p.id, row);
       board.append(row);
     });
   }
   rows.forEach((p, i) => {
-    const row = board.children[i];
+    const row = rankRows.get(p.id)!;
+    row.style.order = String(i);
+    row.classList.toggle("holder", p.id === frame.party.carrier);
     row.classList.toggle("pinned", p.id === pinned);
+    row.classList.toggle("receiving", !!p.incoming);
     row.querySelector("em")!.textContent = String(
       distanceBoard ? i + 1 : cupRank(rows, p),
     );
@@ -270,7 +339,8 @@ function update(frame: Frame) {
       ? Math.max(0, Math.floor(p.x / 10)) + "m"
       : p.score + "分";
   });
-  $("#msg").textContent = me?.msg || "";
+  $("#msg").textContent =
+    me && !me.incoming ? me.mail || frame.party.announcement || me.msg : "";
   if (me) {
     if (
       prev?.id === me.id &&
@@ -296,13 +366,17 @@ function update(frame: Frame) {
       " 名　● " +
       me.coins +
       "　" +
-      (me.shield
-        ? "护盾 " + Math.ceil(me.shield) + "s"
-        : me.slow
-          ? "减速"
-          : me.boost
-            ? "加速"
-            : "");
+      (me.mirror
+        ? "反弹 " + Math.ceil(me.mirror) + "s"
+        : me.vacuum
+          ? "吸星 " + Math.ceil(me.vacuum) + "s"
+          : me.shield
+            ? "护盾 " + Math.ceil(me.shield) + "s"
+            : me.slow
+              ? "减速"
+              : me.boost
+                ? "加速"
+                : "");
     $("[data-act=dash] span").textContent = me.cooldown
       ? "冷却 " + Math.ceil(me.cooldown) + "s"
       : "冲刺";
@@ -317,31 +391,52 @@ function connect() {
   ws = new WebSocket("ws://" + location.host);
   ws.onopen = () => {
     if (joining) send("join");
+    else if (watching) send("watch");
   };
   ws.onmessage = (e) => update(JSON.parse(e.data));
   ws.onclose = () => {
+    syncMusic("fish", 0, false);
     start.disabled = true;
     $("#status").classList.remove("ok");
     $("#status span").textContent = "重连中";
     setTimeout(connect, 950);
   };
 }
+initParty(send);
+function nextTarget() {
+  if (me && state && !watching) {
+    nextRival(state, me);
+    updateMail(state, me, me, false);
+  }
+}
+initMail(nextTarget);
 connect();
 function action(type: string) {
   if (!me || watching || dialog.open) return;
-  send(type);
-  if (type === "jump" && me.jumps < 2) beep(300 + me.jumps * 150, 850);
+  send(type === "sendGift" && me.incoming ? "catchGift" : type);
+  if (type === "dive" && me.jumps > 0 && !me.diving) beep(670, 100, 0.16);
+  if (
+    type === "jump" &&
+    me.jumps < (state?.party.kind === "moon" && state.party.active ? 3 : 2)
+  )
+    beep(300 + me.jumps * 150, 850);
   if (type === "dash" && !me.cooldown) beep(120, 960, 0.2);
   if (type === "use" && me.item) beep(800, 300);
 }
 window.onkeydown = (e) => {
   if (e.repeat || dialog.open || !me) return;
+  partyKey(e.code);
+  if (e.code === "KeyQ") nextTarget();
   const type = (
     {
       Space: "jump",
       ShiftLeft: "dash",
       ShiftRight: "dash",
       KeyE: "use",
+      KeyF: "sendGift",
+      KeyR: "cycleGift",
+      KeyS: "dive",
+      ArrowDown: "dive",
       ArrowUp: "jump",
     } as Record<string, string>
   )[e.code];
@@ -390,35 +485,24 @@ function render(now: number) {
   }
   const base = Math.round(h * (me ? 0.72 : 0.8)),
     cam = me ? (me.x + me.speed * dt) * 0.5 - w * 0.28 : 0;
-  sky(c, w, h, cam, t);
+
   let visible = 0;
   if (!me || !state) {
+    sky(c, w, h, cam, t);
+    festival(c, w, h, cam, t, preview, 0.4, false, true);
     const cut = Math.round(w * 0.76);
     roof(c, -5, base, cut + 5, h);
     roof(c, cut + Math.round(w * 0.078), base - 13, w, h);
     const s = Math.max(1, Math.round(Math.min(w / 220, h / 158)));
     cat(c, w * 0.18, base, 1, s, Math.round(t * 8) % 2);
     cat(c, w * 0.36, base, color, s, Math.round(t * 9) % 2);
+    adorn(c, w * 0.36, base, s, outfit);
     cat(c, w * 0.57, base - 10 - Math.abs(Math.sin(t * 2)) * 19, 2, s, 1);
     for (let i = 0; i < 3; i++)
       prop(c, w * 0.64 + i * w * 0.051, base - 11 - i * 9, "coin", t);
     prop(c, w * 0.91, base - 28, "box", t);
   } else {
-    const level = stage(me.x);
-    if (level % 3) {
-      c.fillStyle = level % 3 === 1 ? "#0a146b99" : "#006a7e88";
-      c.fillRect(0, 0, w, h);
-      for (let i = 0; i < 55; i++) {
-        const x = (((i * 53 - cam * 0.34 - t * 12) % w) + w) % w;
-        const y = (i * 137 + t * 28) % h;
-        c.fillStyle = "#e3fff9aa";
-        c.fillRect(x, y, 1, level % 3 === 1 ? 3 : 1);
-      }
-    }
-    for (const p of state.platforms)
-      roof(c, p.x / 2 - cam, base - p.y / 2, p.w / 2 + 1, h);
-    for (const o of state.objects)
-      prop(c, o.x / 2 - cam, base - o.y / 2, o.type, t);
+    scenery(c, state, base, cam, t, now < feastUntil, me.jumps > 0);
     drawEffects(c, w, h, base, cam, t);
     const topScore = Math.max(...state.players.map((p) => p.score));
     const labels: { x: number; y: number }[] = [];
@@ -426,38 +510,29 @@ function render(now: number) {
       const x = (p.x + p.speed * dt) / 2 - cam,
         y = base - (p.y + p.vy * dt) / 2;
       if (x < 0 || x > w) continue;
-      if (p.boost || p.dash) {
-        c.fillStyle = "#fff198";
-        for (let i = 0; i < 4; i++)
-          c.fillRect(x - 16 - i * 4, y - i * 4 - 2, 12, 1);
-      }
-      if (p.shield || p.slow || p.dash) {
-        c.beginPath();
-        c.arc(x, y - 10, 17, 0, Math.PI * 2);
-        c.fillStyle = p.slow ? "#5adfff88" : "#fff7a460";
-        c.fill();
-        c.strokeStyle = p.slow ? "cyan" : "#fff498";
-        c.stroke();
-      }
-      cat(c, x, y, p.color, 1, p.vy ? 1 : Math.floor(t * 10) % 2);
+      runnerSprite(c, state, p, x, y, t);
       const lx = Math.max(36, Math.min(width - 36, (x * width) / w));
-      let ly = Math.round(((y - 23) * height) / h) - 21;
+      let ly = Math.round(((y - (p.cosmetic ? 29 : 23)) * height) / h) - 21;
       while (
         labels.some((l) => Math.abs(l.x - lx) < 78 && Math.abs(l.y - ly) < 21)
       )
         ly -= 22;
+      ly = Math.max(2, ly);
       labels.push({ x: lx, y: ly });
       const tag =
         (names.children[visible++] as HTMLElement) ??
         names.appendChild(document.createElement("span"));
       const label =
+        (p.id === pinned ? "◎ " : "") +
         (p.score === topScore && p.score > 0 ? "♛ " : "") +
         (p.id === state.id ? "▼ 我" : p.name);
       if (tag.textContent !== label) tag.textContent = label;
-      tag.style.color = p === me ? "#ffdf57" : colors[p.color];
+      tag.style.color =
+        p === me ? "#ffdf57" : p.id === pinned ? "#57ffe5" : colors[p.color];
       tag.style.transform =
         "translate(" + Math.round(lx) + "px," + ly + "px) translateX(-50%)";
     }
+    if (me.ink > 0) inkSplash(c, w, h, t, me.ink);
   }
   while (names.children.length > visible) names.lastElementChild!.remove();
   requestAnimationFrame(render);

@@ -3,17 +3,38 @@ import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { extname } from "node:path";
 import type { WebSocket as Socket } from "ws";
+import { Party, type PartyObject } from "./party.ts";
+import {
+  catchGift,
+  cycleGift,
+  forgetParcels,
+  parcelState,
+  pranks,
+  selectOpponent,
+  sendGift,
+  tickParcels,
+  unpackGift,
+  type Prank,
+} from "./parcel.ts";
 
-type Item = "boost" | "ice" | "shield" | "trap";
+type Item = "boost" | "ice" | "shield" | "trap" | "vacuum" | "mirror";
 type Prop = {
   x: number;
   y: number;
   type: "coin" | "box" | "spike" | "trap" | "star" | "pad";
 };
-type Platform = { x: number; y: number; w: number };
-type Runner = ReturnType<typeof runner>;
-const items: Item[] = ["boost", "ice", "shield", "trap"];
-const labels = { boost: "加速", ice: "冰冻", shield: "护盾", trap: "陷阱" };
+export type Platform = { x: number; y: number; w: number };
+export type Runner = ReturnType<typeof runner>;
+const items: Item[] = ["boost", "ice", "shield", "trap", "vacuum", "mirror"];
+const labels = {
+  boost: "加速",
+  ice: "冰冻",
+  shield: "护盾",
+  trap: "陷阱",
+  vacuum: "吸星",
+  mirror: "反射镜",
+};
+const vacuumRadius = 210;
 const dt = 1 / 60;
 const roundTicks = 30 * 60;
 function runner(id: string, name: string, color: number, bot = false) {
@@ -21,6 +42,8 @@ function runner(id: string, name: string, color: number, bot = false) {
     id,
     name,
     color,
+    cosmetic: 0,
+    ...parcelState(),
     bot,
     x: 0,
     y: 0,
@@ -32,9 +55,13 @@ function runner(id: string, name: string, color: number, bot = false) {
     shield: 0,
     cooldown: 0,
     jumps: 0,
+    diving: false,
     msg: "",
     coins: 0,
     score: 0,
+    partyPoints: 0,
+    prevPartyPoints: 0,
+    partyCount: 0,
     combo: 0,
     wins: 0,
     stars: 0,
@@ -43,10 +70,16 @@ function runner(id: string, name: string, color: number, bot = false) {
     prevRank: 0,
     fullRound: false,
     internal: {
+      mailTime: 0,
+      sentThisRound: false,
+      floating: false,
       partialMeter: 0,
+      struck: false,
       eligible: true,
       crossing: null as Prop | null,
-      seen: new Set<Prop>(),
+      seen: new Set<Prop | PartyObject>(),
+      diveY: 0,
+      lastDiveRoof: -Infinity,
       notice: 0,
       safe: 0,
       grace: 0,
@@ -68,6 +101,7 @@ function hit(p: Runner, duration: number, msg: string) {
     say(p, "护盾抵挡！");
   } else {
     p.combo = 0;
+    p.internal.struck = true;
     p.internal.crossing = null;
     p.slow = duration;
     p.boost = 0;
@@ -76,6 +110,7 @@ function hit(p: Runner, duration: number, msg: string) {
 }
 
 export class Race {
+  party = new Party();
   round = 1;
   ticks = 0;
   winners: string[] = [];
@@ -96,6 +131,8 @@ export class Race {
     this.random = random;
     this.players[0]!.x = 90;
     this.players[1]!.x = -85;
+    this.players[0].prank = "balloon";
+    this.players[1].prank = "spring";
     this.extend(2800);
   }
 
@@ -142,7 +179,7 @@ export class Race {
     return this.platforms.find((g) => x >= g.x && x <= g.x + g.w);
   }
 
-  join(name: string, color: number) {
+  join(name: string, color: number, cosmetic = 0, prank: Prank = "ink") {
     const id = String(this.nextId++);
     const p = runner(
       id,
@@ -152,6 +189,9 @@ export class Race {
         .slice(0, 12) || "玩家" + id,
       Number.isInteger(color) && color >= 0 && color <= 5 ? color : 0,
     );
+    if (Number.isInteger(cosmetic) && cosmetic >= 0 && cosmetic <= 8)
+      p.cosmetic = cosmetic;
+    if (pranks.includes(prank)) p.prank = prank;
     const leader = this.players.find((v) => !v.bot);
     if (leader) {
       p.x = Math.max(-190, leader.x - 85 - this.random() * 95);
@@ -166,6 +206,8 @@ export class Race {
   }
 
   leave(p: Runner) {
+    forgetParcels(this.players, p);
+    this.party.forget(p, this.ticks);
     this.players = this.players.filter((q) => q !== p);
     if (this.players.length === 2) {
       const next = this.nextId;
@@ -174,11 +216,44 @@ export class Race {
     }
   }
 
-  action(p: Runner, type: string) {
+  action(p: Runner, type: string, target?: string) {
+    if (type === "cycleGift") {
+      cycleGift(p);
+      return;
+    }
+    if (type === "catchGift") {
+      catchGift(this.players, p);
+      return;
+    }
+    if (type === "sendGift") {
+      sendGift(this.players, p, this.ticks >= roundTicks - 120, target);
+      return;
+    }
+    if (type === "vote0" || type === "vote1") {
+      this.party.vote(p, type, this.ticks);
+      return;
+    }
     const s = p.internal;
     if (s.wait > 0) return;
-    if (type === "jump" && p.jumps < 2) {
-      p.vy = p.jumps === 0 ? 615 : 550;
+    if (type === "dive" && !p.diving && (p.jumps > 0 || p.vy !== 0)) {
+      unpackGift(this, p);
+      p.balloon = 0;
+      s.floating = false;
+      p.diving = true;
+      p.vy = -950;
+      s.diveY = p.y;
+    }
+    if (type === "jump" && !p.diving && p.jumps < (this.party.lunar ? 3 : 2)) {
+      p.vy = this.party.lunar
+        ? [565, 470, 380][p.jumps]
+        : p.jumps === 0
+          ? 615
+          : 550;
+      if (p.balloon > 0 && !s.floating) {
+        p.vy *= 1.2;
+        s.floating = true;
+      }
+      if (p.spring > 0) p.vy *= 1.15;
       p.jumps++;
       s.grace = 0;
     }
@@ -191,6 +266,14 @@ export class Race {
     }
     if (type !== "use" || !p.item) return;
     switch (p.item) {
+      case "vacuum":
+        p.vacuum = 4;
+        say(p, "吸星开启！");
+        break;
+      case "mirror":
+        p.mirror = 6;
+        say(p, "反射镜开启！");
+        break;
       case "boost":
         p.slow = 0;
         p.boost = 2.2;
@@ -202,10 +285,19 @@ export class Race {
         say(p, "护盾开启");
         break;
       case "ice": {
-        const target = this.players[Math.max(0, this.players.indexOf(p) - 1)]!;
-        const victim = target === p ? this.players[1]! : target;
-        hit(victim, 1.8, "冰冻减速！");
-        say(p, "冰冻 → " + victim.name);
+        const victim = selectOpponent(this.players, p, target);
+        if (!victim) {
+          say(p, "目标无效，请重新选择");
+          return;
+        }
+        if (victim.mirror > 0) {
+          victim.mirror = 0;
+          hit(p, 1.8, "冰冻被反弹！");
+          say(victim, "反弹冰冻 → " + p.name);
+        } else {
+          hit(victim, 1.8, "冰冻减速！");
+          say(p, "冰冻 → " + victim.name);
+        }
         break;
       }
       case "trap": {
@@ -229,21 +321,27 @@ export class Race {
 
   collect(p: Runner, o: Prop) {
     const s = p.internal;
+    if (s.seen.has(o)) return;
+    const dx = o.x - p.x;
+    const dy = o.y + (o.type === "star" ? 16 : 12) - (p.y + 23);
+    const pull =
+      p.vacuum > 0 &&
+      (o.type === "coin" || o.type === "star") &&
+      dx * dx + dy * dy <= vacuumRadius * vacuumRadius;
     if (
-      s.seen.has(o) ||
-      Math.abs(o.x - p.x) >
-        (o.type === "coin" ? 28 : o.type === "pad" ? 54 : 35)
-    )
-      return;
-    if (
-      p.y + 46 < o.y ||
-      p.y >
-        o.y +
-          { coin: 24, spike: 32, box: 38, trap: 20, star: 32, pad: 10 }[o.type]
+      !pull &&
+      (Math.abs(dx) > (o.type === "coin" ? 28 : o.type === "pad" ? 54 : 35) ||
+        p.y + 46 < o.y ||
+        p.y >
+          o.y +
+            { coin: 24, spike: 32, box: 38, trap: 20, star: 32, pad: 10 }[
+              o.type
+            ])
     )
       return;
     if (o.type === "star") {
       p.stars++;
+      if (p.sentGifts) p.giftCooldown = Math.max(0, p.giftCooldown - 1);
       p.score += 30;
       say(p, "摘星 +30");
     } else if (o.type === "pad") {
@@ -252,7 +350,7 @@ export class Race {
       say(p, "加速带！");
     } else if (o.type === "box") {
       if (p.item) return;
-      p.item = items[Math.floor(this.random() * 4)]!;
+      p.item = items[Math.floor(this.random() * items.length)]!;
       say(p, "获得" + labels[p.item]);
     } else if (o.type === "coin") {
       p.score += this.round % 3 === 2 ? 10 : 5;
@@ -268,6 +366,7 @@ export class Race {
   }
 
   finishRound() {
+    forgetParcels(this.players);
     const order = [...this.players].sort((a, b) => b.score - a.score);
     this.winners = [];
     let rank = 1;
@@ -280,17 +379,21 @@ export class Race {
       }
       lastScore = p.score;
       p.prevScore = p.score;
+      p.prevPartyPoints = p.partyPoints;
+      p.partyCount = p.partyPoints = 0;
       p.prevRank = rank;
       p.fullRound = p.internal.eligible;
       p.internal.eligible = true;
       p.score = p.internal.partialMeter = 0;
     }
+    this.party.nextRound();
     this.round++;
     this.ticks = 0;
   }
 
   tick() {
     if (this.players.length === 2) return;
+    tickParcels(this.players);
     const lead = this.players[0]!.x;
     const tail = this.players.at(-1)!.x;
     this.extend(lead + 2400);
@@ -316,6 +419,19 @@ export class Race {
       if (s.wait > 0) continue;
       if (p.bot && s.think <= 0) {
         s.think = 0.08 + this.random() * 0.1;
+        // 机器人和玩家使用相同收件规则，随机反应，可能错过完美窗口。
+        if (p.incoming) {
+          if (p.incoming.remaining < 1.2 && this.random() < 0.06)
+            this.action(p, "catchGift");
+        } else if (
+          this.ticks >= 7 * 60 &&
+          this.ticks < roundTicks - 120 &&
+          !s.sentThisRound &&
+          !p.giftCooldown &&
+          this.random() < 0.008
+        ) {
+          this.action(p, "sendGift");
+        }
         const g = this.ground(p.x);
         if (
           ((g && g.x + g.w - p.x < 70) ||
@@ -328,13 +444,25 @@ export class Race {
           this.action(p, "jump");
         if (p.jumps === 1 && p.vy < 0 && !g && p.y < 55) this.action(p, "jump");
         if (p.item && this.random() < 0.09) this.action(p, "use");
-        if (lead - p.x > 240 && this.random() < 0.07) this.action(p, "dash");
+        if (
+          (this.party.canChase(p) && this.random() < 0.16) ||
+          (lead - p.x > 240 && this.random() < 0.07)
+        )
+          this.action(p, "dash");
       }
       const gap = lead - p.x;
       const base = (p.bot ? 224 : 260) + Math.min(66, lead / 650);
       const catchup = Math.min(165, Math.max(0, gap - 100) * 0.24);
-      p.speed =
-        (base + catchup) * (s.dash ? 1.95 : p.slow ? 0.42 : p.boost ? 1.47 : 1);
+      const speedScale = s.dash
+        ? 1.95
+        : p.slow
+          ? 0.42
+          : p.boost
+            ? 1.47
+            : p.spring
+              ? 1.35
+              : 1;
+      p.speed = (base + catchup) * speedScale * (p.ink && !s.dash ? 0.88 : 1);
       const oldX = p.x;
       p.x += p.speed * dt;
       // 只累计实际跑动，排除入场坐标和救援位移。
@@ -343,10 +471,30 @@ export class Race {
       p.score += meters;
       s.partialMeter -= meters;
       const oldY = p.y;
-      p.vy -= 1550 * dt;
+      p.vy -= (this.party.lunar ? 1080 : 1550) * (s.floating ? 0.7 : 1) * dt;
       p.y += p.vy * dt;
+      if ((this.party.lunar || s.floating || p.spring) && p.y > 300) {
+        p.y = 300;
+        p.vy = 0;
+      }
       const g = this.ground(p.x);
       if (g && p.vy <= 0 && oldY >= g.y && p.y <= g.y) {
+        if (
+          p.diving &&
+          s.diveY - g.y >= 65 &&
+          p.x <= g.x + 100 &&
+          s.lastDiveRoof !== g.x
+        ) {
+          s.lastDiveRoof = g.x;
+          p.score += 12;
+          p.cooldown = Math.max(0, p.cooldown - 1);
+          say(p, "精准俯冲 +12");
+        }
+        p.diving = false;
+        if (s.floating) {
+          p.balloon = 0;
+          s.floating = false;
+        }
         p.y = g.y;
         p.vy = 0;
         p.jumps = 0;
@@ -354,6 +502,9 @@ export class Race {
       } else if (!s.grace && !p.jumps) p.jumps = 1;
       if (p.y < -220) {
         p.combo = 0;
+        p.diving = false;
+        p.balloon = 0;
+        s.floating = false;
         s.crossing = null;
         // 落坑后由最近的前方平台接住，短暂停顿
         const landing = g ?? this.platforms.find((v) => v.x > p.x)!;
@@ -367,7 +518,7 @@ export class Race {
       }
       for (const prop of s.seen) if (prop.x < p.x - 2000) s.seen.delete(prop);
       for (const o of this.objects) {
-        if (o.x > p.x + 54) break;
+        if (o.x > p.x + (p.vacuum ? vacuumRadius : 54)) break;
         // 在尖刺中心测高度，完全离开碰撞范围后才兑现奖励。
         if (
           o.type === "spike" &&
@@ -384,6 +535,7 @@ export class Race {
       if (s.crossing && p.x > s.crossing.x + 35) {
         s.crossing = null;
         p.perfect++;
+        if (p.sentGifts) p.giftCooldown = Math.max(0, p.giftCooldown - 1);
         p.combo++;
         const points = this.round % 3 === 0 ? 40 : 20;
         p.score += points;
@@ -406,13 +558,16 @@ export class Race {
       }
     }
     this.players.sort((a, b) => b.x - a.x);
+    this.party.tick(this);
     if (++this.ticks === roundTicks) this.finishRound();
   }
 
-  snapshot(p?: Runner) {
+  snapshot(p?: Runner, watcher?: object) {
     const x = p?.x ?? this.players[0]!.x;
     return {
       id: p?.id ?? null,
+      party: this.party.snapshot(),
+      myVote: this.party.choice(p ?? watcher),
       round: this.round,
       remaining: (roundTicks - this.ticks) / 60,
       winners: this.winners,
@@ -424,6 +579,9 @@ export class Race {
         (g) => g.x + g.w > x - 1800 && g.x < x + 2200,
       ),
       objects: [
+        ...this.party.items.filter(
+          (o) => Math.abs(o.x - x) < 2000 && !p?.internal.seen.has(o),
+        ),
         ...this.objects.filter(
           (o) => Math.abs(o.x - x) < 2000 && !p?.internal.seen.has(o),
         ),
@@ -490,19 +648,24 @@ if (import.meta.main) {
     ws.on("close", () => {
       const p = clients.get(ws);
       if (p) race.leave(p);
+      else race.party.forget(ws, race.ticks);
       clients.delete(ws);
       alive.delete(ws);
     });
     ws.on("message", (data) => {
       try {
-        const { type, name, color } = JSON.parse(data.toString());
+        const { type, name, color, cosmetic, prank, target } = JSON.parse(
+          data.toString(),
+        );
         const p = clients.get(ws);
-        if (type === "join" && !p && typeof name === "string")
-          clients.set(ws, race.join(name, color));
-        else if (p && type === "leave") {
+        if (type === "join" && !p && typeof name === "string") {
+          race.party.forget(ws, race.ticks);
+          clients.set(ws, race.join(name, color, cosmetic, prank));
+        } else if (p && type === "leave") {
           race.leave(p);
           clients.set(ws, undefined);
-        } else if (p) race.action(p, type);
+        } else if (p) race.action(p, type, target);
+        else race.party.audience(ws, type, race);
       } catch {
         ws.close(1007);
       }
@@ -525,7 +688,7 @@ if (import.meta.main) {
       if (++ticks % 3 === 0) {
         for (const [ws, p] of clients)
           if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 16000)
-            ws.send(JSON.stringify({ ...race.snapshot(p), lan }));
+            ws.send(JSON.stringify({ ...race.snapshot(p, ws), lan }));
       }
     }
   }, 8);

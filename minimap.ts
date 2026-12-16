@@ -21,7 +21,12 @@ export function raceGap(players: Player[], focus: Player) {
     (leading ? "领先" : "落后") + " " + rival.name + " " + distance + " 米"
   );
 }
-export function drawMap(players: Player[], focus: Player, watching: boolean) {
+export function drawMap(
+  players: Player[],
+  focus: Player,
+  watching: boolean,
+  carrier: string | null,
+) {
   if (!players.some((p) => p.id === pinned)) pinned = "";
   // 局部赛道，始终容纳首尾两名。间距很小时保持至少 30 米的比例尺。
   const front = players[0].x,
@@ -71,6 +76,15 @@ export function drawMap(players: Player[], focus: Player, watching: boolean) {
     c.lineWidth = mine || p.id === pinned ? 4 : 2;
     c.stroke();
     cat(c, x, y, p.color, 2, 0, true);
+    if (p.id === carrier) {
+      c.fillStyle = "#ff813d";
+      c.strokeStyle = "#fff7b8";
+      c.beginPath();
+      c.arc(x + 14, y - 14, 9, 0, Math.PI * 2);
+      c.fill();
+      c.lineWidth = 3;
+      c.stroke();
+    }
   }
   const label = (watching ? "领跑者" : "我") + " · " + raceGap(players, focus);
   gap.textContent = label;

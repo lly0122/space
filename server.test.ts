@@ -90,7 +90,15 @@ test("30 秒连续结算，平分共享冠军，迟到者下一轮恢复纪录�
   assert.equal(b.wins, 1);
   assert.equal(a.fullRound, true);
   assert.equal(b.fullRound, false);
-  assert.equal(race.players.find((p) => p.bot)?.prevRank, 3);
+  // 距离领先的机器人未必是积分最高的机器人。
+  const bots = race.players
+    .filter((p) => p.bot)
+    .sort((a, b) => b.prevScore - a.prevScore);
+  assert.equal(bots[0].prevRank, 3);
+  assert.equal(
+    bots[1].prevRank,
+    bots[0].prevScore === bots[1].prevScore ? 3 : 4,
+  );
   for (let i = 0; i < 1800; i++) race.tick();
   assert.equal(race.round, 3);
   assert.equal(b.fullRound, true);
@@ -169,4 +177,564 @@ test("精准跨越奖励与连击，冲刺、过高、擦伤不计，救援不�
   assert(p.x > 770);
   assert.equal(p.score, before);
   assert.equal(p.combo, 0);
+});
+
+function advance(race: Race, frames: number) {
+  for (let i = 0; i < frames; i++) race.tick();
+}
+function flatRace() {
+  const race = new Race(() => 0.9);
+  race.platforms = [{ x: -500, y: 0, w: 20000 }];
+  race.objects = [];
+  for (const bot of race.players) bot.internal.wait = 30;
+  return race;
+}
+
+test("金鱼全场唯一，冲刺抢夺、保护、受伤掉落和退出", () => {
+  const race = flatRace();
+  const a = race.join("持有者", 3, 6);
+  const b = race.join("追逐者", 1, 9);
+  assert.equal(a.cosmetic, 6);
+  assert.equal(b.cosmetic, 0);
+  advance(race, 179);
+  assert.equal(race.snapshot().party.active, false);
+  race.tick();
+  assert.equal(race.snapshot().party.active, true);
+  const fish = race.party.items[0];
+  assert.equal(fish.type, "fish");
+  a.x = fish.x;
+  b.x = a.x - 80;
+  race.tick();
+  assert.equal(race.snapshot().party.carrier, a.id);
+  assert.equal(race.snapshot().party.guard, 1.5);
+  assert.equal(
+    race.snapshot(b).objects.some((o) => o.type === "fish"),
+    false,
+  );
+  race.action(b, "dash");
+  advance(race, 60);
+  assert.equal(a.partyCount, 1);
+  assert.equal(a.partyPoints, 12);
+  assert.equal(race.snapshot().party.carrier, a.id);
+  advance(race, 30);
+  b.x = a.x - 64;
+  b.cooldown = 0;
+  race.action(b, "dash");
+  race.tick();
+  assert.equal(race.snapshot().party.carrier, b.id);
+  b.internal.dash = 0;
+  b.internal.safe = 0;
+  race.collect(b, { type: "spike", x: b.x, y: b.y });
+  race.tick();
+  assert.equal(race.snapshot().party.carrier, null);
+  assert.equal(race.party.items.length, 1);
+  a.x = race.party.items[0].x;
+  race.tick();
+  assert.equal(race.snapshot().party.carrier, a.id);
+  race.leave(a);
+  assert.equal(race.snapshot().party.carrier, null);
+  race.tick();
+  assert.equal(race.party.items.length, 1);
+  advance(race, 1620 - race.ticks);
+  assert.equal(race.snapshot().party.active, false);
+  assert(!race.party.items.length);
+  race.finishRound();
+  assert.equal(b.partyPoints, 0);
+  assert.equal(race.snapshot().party.kind, "dragon");
+});
+
+test("掉鱼时就近接力，原持有者不能立刻捡回", () => {
+  const race = flatRace();
+  const p = race.join("持鱼", 0);
+  const q = race.join("接力", 1);
+  advance(race, 180);
+  p.x = race.party.items[0].x;
+  race.tick();
+  q.x = p.x + 500;
+  p.internal.safe = 0;
+  race.collect(p, { x: p.x, y: p.y, type: "spike" });
+  race.tick();
+  const fish = race.party.items.find((o) => o.type === "fish")!;
+  assert(Math.abs(fish.x - p.x) <= 100);
+  p.x = fish.x;
+  race.tick();
+  assert.equal(race.snapshot().party.carrier, null);
+  q.x = fish.x;
+  race.tick();
+  assert.equal(race.snapshot().party.carrier, q.id);
+});
+test("投票需真人或已观战，支持改票、锁票、平票和最后一人离线重置", () => {
+  const race = flatRace();
+  const p = race.join("一号", 0);
+  const viewer = {};
+  race.party.audience(viewer, "watch", race);
+  race.ticks = 1079;
+  race.action(p, "vote1");
+  assert.equal(race.snapshot(p).myVote, -1);
+  race.tick();
+  race.action(p, "vote0");
+  race.action(p, "vote1");
+  race.action(p, "vote1");
+  race.party.audience({}, "vote0", race);
+  assert.deepEqual(race.snapshot().party.votes, [0, 1]);
+  assert.equal(race.snapshot(p).myVote, 1);
+  race.party.audience(viewer, "vote0", race);
+  assert.deepEqual(race.snapshot().party.votes, [1, 1]);
+  assert.equal(race.snapshot(undefined, viewer).myVote, 0);
+  assert.equal(race.snapshot().party.next, "dragon");
+  race.party.audience(viewer, "unwatch", race);
+  assert.deepEqual(race.snapshot().party.votes, [0, 1]);
+  race.ticks = 1680;
+  race.action(p, "vote0");
+  assert.equal(race.snapshot().party.next, "moon");
+  race.finishRound();
+  assert.equal(race.snapshot().party.kind, "moon");
+  assert.equal(race.snapshot(p).myVote, -1);
+  assert.equal(race.snapshot().party.next, "fish");
+  race.leave(p);
+  assert.equal(race.snapshot().party.kind, "fish");
+  assert.deepEqual(race.snapshot().party.votes, [0, 0]);
+});
+
+test("只有观众能助威，冷却全局共享，心形各自拾取", () => {
+  const race = flatRace();
+  const a = race.join("甲", 1);
+  const b = race.join("乙", 2);
+  const viewer = {},
+    other = {};
+  race.party.audience(viewer, "cheer", race);
+  assert.equal(race.party.items.length, 0);
+  race.party.audience(viewer, "watch", race);
+  race.party.audience(other, "watch", race);
+  race.party.audience(viewer, "cheer", race);
+  race.party.audience(other, "cheer", race);
+  assert.equal(race.party.items.length, 5);
+  assert.equal(race.snapshot().party.cheer, 8);
+  const heart = race.party.items[0];
+  a.x = heart.x;
+  advance(race, 2);
+  assert.equal(a.partyPoints, 10);
+  assert(!race.snapshot(a).objects.includes(heart));
+  assert(race.snapshot(b).objects.includes(heart));
+  advance(race, 478);
+  assert.equal(race.snapshot().party.cheer, 0);
+  race.party.audience(other, "cheer", race);
+  assert.equal(race.snapshot().party.cheer, 8);
+});
+
+test("喂龙合作重复达标、个人分与跨轮结算", () => {
+  const race = flatRace(),
+    a = race.join("甲", 1),
+    b = race.join("乙", 2);
+  race.finishRound();
+  advance(race, 180);
+  assert(race.party.items.some((o) => o.type === "rice"));
+  const target = race.snapshot().party.target;
+  for (let i = 0; i < target * 2; i++) {
+    race.party.items = [{ type: "rice", x: a.x, y: a.y }];
+    race.tick();
+  }
+  assert.equal(race.snapshot().party.feasts, 2);
+  assert.equal(race.snapshot().party.fed, 0);
+  assert.equal(a.partyCount, target * 2);
+  assert.equal(a.partyPoints, 8 * target * 2 + 60);
+  assert.equal(b.partyPoints, 60);
+  assert.equal(b.boost, 1);
+  race.finishRound();
+  assert.equal(a.prevPartyPoints, 8 * target * 2 + 60);
+  assert.equal(a.partyCount, 0);
+  assert.equal(a.partyPoints, 0);
+});
+
+test("月球支持三段跳、限高及连续月亮奖励", () => {
+  const race = flatRace(),
+    p = race.join("甲", 1);
+  race.finishRound();
+  race.finishRound();
+  advance(race, 180);
+  assert(race.party.items.some((o) => o.type === "moon"));
+  for (let i = 0; i < 5; i++) {
+    race.party.items = [{ type: "moon", x: p.x, y: 26 }];
+    race.tick();
+  }
+  assert.equal(p.partyPoints, 55);
+  for (let i = 0; i < 3; i++) {
+    race.action(p, "jump");
+    for (let tick = 0; tick < 22; tick++) {
+      race.tick();
+      assert(p.y <= 300);
+    }
+  }
+  const vy = p.vy;
+  race.action(p, "jump");
+  assert.equal(p.jumps, 3);
+  assert.equal(p.vy, vy);
+  advance(race, 80);
+  assert.equal(p.y, 0);
+  assert.equal(p.jumps, 0);
+  advance(race, 1620 - race.ticks);
+  assert(!race.party.lunar);
+  assert(!race.party.items.length);
+});
+
+test("俯冲打断空中跳跃，同一屋顶不重复奖励，掉坑恢复", () => {
+  const race = flatRace(),
+    p = race.join("甲", 1);
+  race.action(p, "dive");
+  assert(!p.diving);
+  race.platforms = [
+    { x: 0, w: 700, y: 0 },
+    { x: 800, w: 20000, y: 0 },
+  ];
+  function land() {
+    p.x = 790;
+    p.y = 100;
+    p.jumps = 1;
+    p.vy = 200;
+    p.cooldown = 3;
+    race.action(p, "dive");
+    race.action(p, "jump");
+    assert(p.diving);
+    assert.equal(p.vy, -950);
+    advance(race, 7);
+    assert(!p.diving);
+    assert.equal(p.jumps, 0);
+  }
+  land();
+  assert.equal(p.score, 15);
+  assert(p.cooldown < 2);
+  land();
+  assert.equal(p.score, 18);
+  assert(p.cooldown > 2);
+  p.y = -219;
+  p.vy = -500;
+  p.jumps = 1;
+  race.action(p, "dive");
+  race.tick();
+  assert(!p.diving);
+  assert.equal(p.speed, 0);
+});
+
+test("连续 18 轮回收物体、玩家数据及观众投票", () => {
+  const race = new Race(() => 0.4);
+  const p = race.join("领跑者", 0),
+    viewer = {};
+  race.party.audience(viewer, "watch", race);
+  for (let round = 0; round < 18; round++) {
+    advance(race, 1100);
+    race.party.audience(viewer, "vote0", race);
+    race.party.audience(viewer, "cheer", race);
+    assert(race.party.items.length < 150);
+    assert(p.internal.seen.size < 100);
+    advance(race, 700);
+    assert.equal(race.snapshot(undefined, viewer).myVote, -1);
+    assert(race.party.items.length < 20);
+    assert.equal(race.snapshot().party.carrier, null);
+  }
+  assert.equal(race.round, 19);
+});
+
+function deliveryRound() {
+  const race = flatRace();
+  const a = race.join("寄件人", 0, 8);
+  const b = race.join("收件人", 1, 1, "balloon");
+  advance(race, 180);
+  return { race, a, b };
+}
+
+test("快递开局冷却、换装、目标校验、默认追前、拒收件冲突、免打扰和截单", () => {
+  const race = flatRace();
+  const a = race.join("甲", 0, 8, "spring");
+  const b = race.join("乙", 1);
+  const c = race.join("丙", 2);
+  assert.equal(a.cosmetic, 8);
+  race.action(a, "cycleGift");
+  assert.equal(a.prank, "ink");
+  assert.equal(a.giftCooldown, 3);
+  advance(race, 179);
+  race.action(a, "sendGift", b.id);
+  assert.equal(a.sentGifts, 0);
+  race.tick();
+  for (const wrong of [
+    "",
+    a.id,
+    "不存在",
+    1 as unknown as string,
+    null as unknown as string,
+  ]) {
+    race.action(a, "sendGift", wrong);
+    assert.equal(a.giftCooldown, 0);
+  }
+  a.x = 1150;
+  b.x = 1050;
+  c.x = 950;
+  race.tick();
+  race.action(a, "sendGift");
+  assert.equal(b.incoming?.from, a.id);
+  assert.equal(a.giftCooldown, 9);
+  race.action(c, "sendGift");
+  assert.equal(c.sentGifts, 0);
+  race.action(a, "cycleGift");
+  assert.equal(a.prank, "balloon");
+  assert.equal(a.giftCooldown, 9);
+  assert.equal(b.incoming?.kind, "ink");
+  advance(race, 95);
+  assert.equal(b.ink, 0);
+  race.tick();
+  assert.equal(b.ink, 3);
+  assert.equal(b.immunity, 2.5);
+  assert.match(a.mail, /墨汁/);
+  race.action(c, "sendGift", b.id);
+  assert.equal(c.giftCooldown, 0);
+  advance(race, 150);
+  assert.equal(b.immunity, 0);
+  assert.equal(b.mail, "");
+  race.ticks = 1680;
+  race.action(c, "sendGift", b.id);
+  assert.equal(c.sentGifts, 0);
+});
+
+test("收寄意图不会因按键到达前的状态变化而串台", () => {
+  const { race, a, b } = deliveryRound();
+  const c = race.join("第三名", 2);
+  a.internal.wait = 0.5;
+  race.action(a, "sendGift", b.id);
+  race.action(b, "sendGift", c.id);
+  assert.equal(b.incoming?.from, a.id);
+  assert.equal(c.incoming, null);
+  advance(race, 96);
+  assert.equal(b.ink, 3);
+  race.action(b, "catchGift");
+  assert.equal(b.sentGifts, 0);
+  assert.equal(b.giftCooldown, 0);
+});
+
+test("最后 39 帧完美退回不耗本人冷却，摔倒可接招，退回件不能再反弹", () => {
+  const { race, a, b } = deliveryRound();
+  race.action(a, "sendGift", b.id);
+  advance(race, 57);
+  assert.equal(b.incoming?.remaining, 0.65);
+  b.internal.wait = 0.5;
+  b.giftCooldown = 7;
+  b.internal.dash = 0.2;
+  race.action(b, "catchGift");
+  assert.equal(b.returns, 1);
+  assert.equal(b.giftCooldown, 7);
+  assert.equal(b.incoming, null);
+  assert.equal(a.incoming?.returned, true);
+  assert.equal(a.incoming?.from, b.id);
+  advance(race, 70);
+  race.action(a, "catchGift");
+  assert.equal(a.ink, 1.5);
+  assert.equal(a.returns, 0);
+  assert.equal(b.incoming, null);
+  assert.equal(a.incoming, null);
+});
+
+test("原件进入金色窗口后空中急坠可拆出道具，满格保留道具且只加一次分", () => {
+  for (const [prank, item] of [
+    ["ink", "ice"],
+    ["balloon", "vacuum"],
+    ["magnet", "mirror"],
+    ["spring", "boost"],
+  ] as const) {
+    const { race, a, b } = deliveryRound();
+    a.prank = prank;
+    race.action(a, "sendGift", b.id);
+    advance(race, 57);
+    race.action(b, "dive");
+    assert(b.incoming); // 在地面按键无效。
+    race.action(b, "jump");
+    advance(race, 6);
+    race.action(b, "dive");
+    assert.equal(b.incoming, null);
+    assert.equal(b.diving, true);
+    assert.equal(b.item, item);
+    assert.equal(b.unpacked, 1);
+    assert.equal(b.burst, 0.75);
+    assert.equal(b.returns, 0);
+    assert.match(a.mail, /拆了/);
+    advance(race, 45);
+    assert.equal(b.burst, 0);
+  }
+  const { race, a, b } = deliveryRound();
+  b.item = "trap";
+  race.action(a, "sendGift", b.id);
+  advance(race, 57);
+  race.action(b, "jump");
+  advance(race, 6);
+  const score = b.score;
+  race.action(b, "dive");
+  race.action(b, "dive");
+  assert.equal(b.score, score + 20);
+  assert.equal(b.item, "trap");
+});
+
+test("跳跃和急坠同帧触发不能在屋顶直接拆包", () => {
+  const { race, a, b } = deliveryRound();
+  race.action(a, "sendGift", b.id);
+  advance(race, 57);
+  race.action(b, "jump");
+  race.action(b, "dive");
+  assert(b.incoming);
+  assert.equal(b.unpacked, 0);
+});
+
+test("提前急坠及对退回件急坠均不能拆包", () => {
+  const { race, a, b } = deliveryRound();
+  race.action(a, "sendGift", b.id);
+  advance(race, 50);
+  race.action(b, "jump");
+  advance(race, 6);
+  race.action(b, "dive");
+  assert(b.incoming);
+  assert.equal(b.unpacked, 0);
+  advance(race, 1);
+  race.action(b, "catchGift");
+  advance(race, 57);
+  race.action(a, "jump");
+  advance(race, 6);
+  race.action(a, "dive");
+  assert(a.incoming?.returned);
+  assert.equal(a.unpacked, 0);
+});
+
+test("过早签收减半，护盾抵消，冲刺躲过，镜面反射和回件拦截", () => {
+  for (const defense of ["early", "shield", "dash", "mirror"]) {
+    const { race, a, b } = deliveryRound();
+    race.action(a, "sendGift", b.id);
+    advance(race, 56);
+    if (defense === "early") {
+      race.action(b, "catchGift");
+      assert.equal(b.ink, 1.5);
+      assert.equal(b.returns, 0);
+      continue;
+    }
+    if (defense === "dash") {
+      advance(race, 25);
+      race.action(b, "dash");
+      advance(race, 15);
+    } else {
+      b.item = defense === "mirror" ? "mirror" : "shield";
+      race.action(b, "use");
+      advance(race, 40);
+    }
+    assert.equal(b.incoming, null);
+    assert.equal(b.ink, 0);
+    assert.equal(b.shield, 0);
+    if (defense === "mirror") {
+      assert.equal(b.mirror, 0);
+      assert.equal(a.incoming?.remaining, 1.6);
+      a.item = "mirror";
+      race.action(a, "use");
+      advance(race, 96);
+      assert.equal(a.ink, 0);
+      assert.equal(a.mirror, 0);
+      assert.equal(b.incoming, null);
+    }
+  }
+});
+
+test("磁铁只转移当前轮可用分数，无负数；气球和发条可改变跳跃手感", () => {
+  const { race, a, b } = deliveryRound();
+  a.prank = "magnet";
+  race.action(a, "sendGift", b.id);
+  b.score = 4;
+  const original = a.score;
+  race.action(b, "catchGift");
+  assert.equal(a.score, original + 4);
+  assert.equal(b.score, 0);
+  const other = deliveryRound();
+  other.a.prank = "magnet";
+  other.race.action(other.a, "sendGift", other.b.id);
+  advance(other.race, 95);
+  const oldScore = other.b.score;
+  other.race.tick();
+  assert(oldScore - other.b.score === 35 || oldScore - other.b.score === 34);
+  race.action(b, "sendGift", a.id);
+  advance(race, 96);
+  assert.equal(a.balloon, 5);
+  race.action(a, "jump");
+  assert.equal(a.vy, 615 * 1.2);
+  race.tick();
+  assert(a.vy > 715);
+  race.action(a, "dive");
+  assert.equal(a.balloon, 0);
+  assert(!a.internal.floating);
+  const spring = deliveryRound();
+  spring.a.prank = "spring";
+  spring.race.action(spring.a, "sendGift", spring.b.id);
+  advance(spring.race, 96);
+  assert.equal(spring.b.spring, 2.4);
+  assert(spring.b.speed > 340);
+  spring.race.action(spring.b, "jump");
+  assert.equal(spring.b.vy, 615 * 1.15);
+});
+
+test("吸星只拾取附近金币和星星，摘星及精准飞跃缩短快递冷却", () => {
+  const { race, a, b } = deliveryRound();
+  race.action(a, "sendGift", b.id);
+  const x = a.x;
+  a.item = "vacuum";
+  race.action(a, "use");
+  assert.equal(a.vacuum, 4);
+  race.objects = [
+    { x: x + 100, y: 0, type: "box" },
+    { x: x + 110, y: 0, type: "spike" },
+    { x: x + 125, y: 120, type: "coin" },
+    { x: x + 165, y: 124, type: "star" },
+    { x: x + 300, y: 0, type: "coin" },
+  ];
+  race.tick();
+  assert.equal(a.item, "");
+  assert.equal(a.stars, 1);
+  assert.equal(a.coins, 1);
+  assert(a.giftCooldown < 8);
+  assert.equal(a.slow, 0);
+  a.x = x + 109;
+  a.y = 90;
+  advance(race, 10);
+  assert.equal(a.perfect, 1);
+  assert(a.giftCooldown < 7);
+});
+
+test("冰冻选人、镜面和离场清理，下一轮保留累计及冷却", () => {
+  const { race, a, b } = deliveryRound();
+  const c = race.join("临时", 3);
+  a.item = "ice";
+  race.action(a, "use", a.id);
+  race.action(a, "use", "已离场");
+  assert.equal(a.item, "ice");
+  b.item = "mirror";
+  race.action(b, "use");
+  race.action(a, "use", b.id);
+  assert.equal(b.mirror, 0);
+  assert(a.slow > 0);
+  assert.equal(b.slow, 0);
+  race.action(b, "sendGift", c.id);
+  assert(c.incoming);
+  race.leave(b);
+  assert.equal(c.incoming, null);
+  race.action(a, "sendGift", c.id);
+  advance(race, 57);
+  race.action(c, "catchGift");
+  const cd = a.giftCooldown;
+  race.finishRound();
+  assert.equal(a.incoming, null);
+  assert.equal(c.returns, 1);
+  assert.equal(a.sentGifts, 1);
+  assert.equal(a.giftCooldown, cd);
+});
+
+test("机器人前7秒不寄件，每轮最多一次，能正常接收快递", () => {
+  const race = new Race(() => 0);
+  race.join("甲", 2);
+  const bots = race.players.filter((p) => p.bot);
+  advance(race, 420);
+  assert(bots.every((p) => p.sentGifts === 0));
+  advance(race, 1380);
+  assert(bots.some((p) => p.sentGifts > 0));
+  assert(bots.every((p) => p.sentGifts <= 1));
+  advance(race, 1800);
+  assert(bots.every((p) => p.sentGifts <= 2));
 });
