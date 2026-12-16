@@ -9,6 +9,21 @@ try {
       isMobile: true,
     });
   const errors = [];
+  const actions = [];
+  m.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) =>
+      actions.push(JSON.parse(payload).type),
+    ),
+  );
+  // 强制走竖屏回退路径，覆盖不允许全屏和方向锁的浏览器。
+  await m.addInitScript(() => {
+    Object.defineProperty(document, "fullscreenEnabled", { value: false });
+    Object.defineProperty(screen.orientation, "lock", {
+      value: async () => {
+        throw new Error("拒绝锁屏");
+      },
+    });
+  });
   let lan = "";
   for (const p of [a, m]) {
     p.on("pageerror", (e) => errors.push(e.message));
@@ -27,14 +42,64 @@ try {
   await a.waitForTimeout(1910);
   console.log(await a.innerText("body"));
   await a.keyboard.press("e");
+  const verifyLandscape = async () => {
+    await m.waitForFunction(
+      () => {
+        const scene = document.querySelector("#scene");
+        return (
+          scene.clientWidth > scene.clientHeight && scene.width > scene.height
+        );
+      },
+      null,
+      { timeout: 3000 },
+    );
+    const points = [];
+    for (const act of ["jump", "dash", "use"]) {
+      const box = await m.locator("[data-act=" + act + "]").boundingBox();
+      assert(box && Math.min(box.width, box.height) >= 48);
+      points.push({
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+        id: points.length,
+      });
+    }
+    return points;
+  };
+  const points = await verifyLandscape();
+  await m.tap("[data-act=use]");
+  const session = await m.context().newCDPSession(m);
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: points.slice(0, 2),
+  });
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
   await m.tap("[data-act=jump]");
   await a.keyboard.press("Shift");
   await a.waitForTimeout(180);
   await a.screenshot({ path: "checkrun.png" });
   await m.screenshot({ path: "checkmr.png" });
   assert.match(await a.innerText("[data-act=dash]"), /冷却/);
+  assert.match(await m.innerText("[data-act=dash]"), /冷却/);
+  assert.deepEqual(actions.filter((x) => x !== "join").sort(), [
+    "dash",
+    "jump",
+    "jump",
+    "use",
+  ]);
+  await m.tap("#help");
+  await m.tap("#close");
+  await m.setViewportSize({ width: 844, height: 390 });
+  await verifyLandscape();
+  await m.touchscreen.tap(425, 190);
+  await m.screenshot({ path: "checkland.png" });
+  assert.equal(actions.filter((x) => x === "jump").length, 3);
   await a.click("#exit");
   await m.waitForFunction(() => document.querySelectorAll(".row").length === 3);
+  await m.tap("#exit");
+  await m.waitForSelector("#start");
   assert.deepEqual(errors, []);
 } finally {
   await b.close();

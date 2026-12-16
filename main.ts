@@ -14,6 +14,43 @@ const canvas = $<HTMLCanvasElement>("#scene"),
   start = $<HTMLButtonElement>("#start"),
   dialog = $<HTMLDialogElement>("dialog"),
   board = $("section");
+const touchDevice =
+  matchMedia("(pointer: coarse)").matches ||
+  (navigator.maxTouchPoints > 0 && Math.min(innerWidth, innerHeight) <= 600);
+document.body.classList.toggle("touch", touchDevice);
+if (touchDevice) start.textContent = "横屏开跑";
+let autoFullscreen = false;
+const orientation = screen.orientation as
+  | (ScreenOrientation & {
+      lock?: (direction: "landscape") => Promise<void>;
+    })
+  | undefined;
+
+async function enterLandscape() {
+  // 在开始按钮的用户手势内请求全屏。方向锁不可用时由 CSS 接管。
+  if (!touchDevice) return;
+  try {
+    if (!document.fullscreenElement && document.fullscreenEnabled) {
+      await document.documentElement.requestFullscreen();
+      autoFullscreen = true;
+    }
+    if (joining) await orientation?.lock?.("landscape");
+    if (!joining) leaveLandscape();
+  } catch {
+    // 部分浏览器只允许页面内横屏。
+  }
+}
+function leaveLandscape() {
+  if (!touchDevice) return;
+  try {
+    orientation?.unlock?.();
+  } catch {
+    /* 无方向锁权限 */
+  }
+  if (autoFullscreen && document.fullscreenElement)
+    void document.exitFullscreen().catch(() => {});
+  autoFullscreen = false;
+}
 const paths = {
   invite:
     "M2 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2 M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M20 7v6m-3-3h6",
@@ -113,7 +150,7 @@ function show(html: string) {
 $("#close").onclick = () => dialog.close();
 $("#help").onclick = () =>
   show(
-    "<h2>怎么玩</h2>自动奔跑，跑得越远，排名越高。<br>空格或点赛道跳跃，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>Shift 冲刺</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>E 使用问号箱里的道具</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速前方对手，领先时攻击第二名<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
+    "<h2>怎么玩</h2>自动奔跑，跑得越远，排名越高。<br>空格、点赛道或按右侧跳跃键起跳，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>冲刺（左下按钮或 Shift）</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>使用道具（左下按钮或 E）</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速前方对手，领先时攻击第二名<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
   );
 $("#invite").onclick = () => {
   const url = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
@@ -145,11 +182,13 @@ $("form").onsubmit = (e) => {
   localStorage.nickname = input.value;
   localStorage.skin = color;
   joining = true;
+  void enterLandscape();
   send("join");
   beep(240, 900, 0.28);
 };
 $("#exit").onclick = () => {
   joining = false;
+  leaveLandscape();
   send("leave");
 };
 function update(frame: Frame) {
@@ -212,6 +251,7 @@ function update(frame: Frame) {
     $("[data-act=dash] span").textContent = me.cooldown
       ? "冷却 " + Math.ceil(me.cooldown) + "s"
       : "冲刺";
+    $("[data-act=use]").classList.toggle("ready", !!me.item);
     $("[data-act=use] span").textContent = items[me.item];
   } else {
     $("[data-act=dash] span").textContent = "冲刺";
@@ -275,7 +315,14 @@ function stage(x: number) {
 function render(now: number) {
   const t = now / 1000,
     dt = Math.max(0, Math.min(0.075, (now - at) / 1000));
-  const ratio = innerWidth / innerHeight;
+  // 使用旋转前的布局尺寸，让角色名和赛道始终使用同一坐标系。
+  const width = canvas.clientWidth,
+    height = canvas.clientHeight;
+  if (!width || !height) {
+    requestAnimationFrame(render);
+    return;
+  }
+  const ratio = width / height;
   const w = Math.round(
       me
         ? Math.min(930, Math.max(340, ratio * 355))
@@ -336,8 +383,8 @@ function render(now: number) {
         c.stroke();
       }
       cat(c, x, y, p.color, 1, p.vy ? 1 : Math.floor(t * 10) % 2);
-      const lx = Math.max(36, Math.min(innerWidth - 36, (x * innerWidth) / w));
-      let ly = Math.round(((y - 23) * innerHeight) / h) - 21;
+      const lx = Math.max(36, Math.min(width - 36, (x * width) / w));
+      let ly = Math.round(((y - 23) * height) / h) - 21;
       while (
         labels.some((l) => Math.abs(l.x - lx) < 78 && Math.abs(l.y - ly) < 21)
       )
