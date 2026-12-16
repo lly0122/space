@@ -50,6 +50,7 @@ export function effects(
     if (pickup && current.party.kind === "dragon")
       offerings.push({ x: p.x / 2, y: p.y / 2 + 18, born });
     const prize =
+      p.stormPlays > old.stormPlays ||
       p.stars > old.stars ||
       p.perfect > old.perfect ||
       (current.party.carrier === p.id && previous.party.carrier !== p.id) ||

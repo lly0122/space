@@ -186,6 +186,7 @@ function flatRace() {
   const race = new Race(() => 0.9);
   race.platforms = [{ x: -500, y: 0, w: 20000 }];
   race.objects = [];
+  race.hazards = [];
   for (const bot of race.players) bot.internal.wait = 30;
   return race;
 }
@@ -737,4 +738,194 @@ test("机器人前7秒不寄件，每轮最多一次，能正常接收快递", (
   assert(bots.every((p) => p.sentGifts <= 1));
   advance(race, 1800);
   assert(bots.every((p) => p.sentGifts <= 2));
+});
+
+test("同场预警无伤，生效后独立判定，迟到玩家和观众同步，空场重置", () => {
+  // 固定抽到雷暴，首场从第 204 帧预警，354 帧开始生效。
+  const race = new Race(() => 0.4);
+  const a = race.join("冲刺", 1),
+    b = race.join("跑步", 2);
+  a.internal.safe = b.internal.safe = 0;
+  b.x = a.x;
+  race.hazards = [
+    { x: 12, y: 0, kind: "weather" },
+    { x: 300, y: 0, kind: "sand" },
+  ];
+  race.ticks = 203;
+  assert.deepEqual(
+    race.snapshot(a).hazards.map((h) => h.kind),
+    ["sand"],
+  );
+  race.tick();
+  const preview = race.snapshot(a);
+  assert.equal(preview.weather.phase, "warning");
+  assert.equal(preview.weather.remaining, 2.5);
+  assert.deepEqual(
+    preview.hazards.map((h) => h.warning),
+    [true, false],
+  );
+  assert.deepEqual(preview.weather, race.snapshot(b).weather);
+  race.ticks = 353;
+  race.action(a, "dash");
+  race.tick();
+  assert.equal(a.stormPlays, 0);
+  assert.equal(b.slow, 0);
+  const active = race.snapshot(a);
+  assert.equal(active.weather.phase, "active");
+  assert.equal(active.weather.remaining, 8);
+  assert.deepEqual(active.hazards[0], {
+    x: 12,
+    y: 0,
+    kind: "bolt",
+    warning: false,
+  });
+  assert(preview.hazards[0].warning);
+  const late = race.join("迟到", 3);
+  assert.deepEqual(race.snapshot(late).weather, active.weather);
+  assert.deepEqual(race.snapshot(undefined, {}).hazards, active.hazards);
+  race.tick();
+  assert.equal(a.stormPlays, 1);
+  assert(b.slow > 0);
+  race.ticks = 834;
+  assert.deepEqual(
+    race.snapshot(a).hazards.map((h) => h.kind),
+    ["sand"],
+  );
+  for (const p of [a, b, late]) race.leave(p);
+  assert.equal(race.ticks, 0);
+  assert.equal(race.snapshot().weather.phase, "clear");
+});
+
+test("六种天气影响地面和空中速度、跳高、重力、急坠和冲刺冷却", () => {
+  const profiles = [
+    ["gale", 1.16, 1.3],
+    ["sand", 0.84, 1.08],
+    ["storm", 0.94, 0.94],
+    ["blizzard", 1.18, 1],
+    ["typhoon", 0.9, 1.12],
+    ["meteor", 1.13, 1],
+  ] as const;
+  for (const [i, [kind, ground, air]] of profiles.entries()) {
+    const race = new Race(() => (i + 0.5) / profiles.length);
+    // 固定领跑位置，使这几帧的基础跑速一致。
+    for (const bot of race.players) bot.internal.wait = 2;
+    const p = race.join("追风", 1);
+    race.tick();
+    const base = p.speed;
+    race.ticks = 420;
+    assert.equal(race.snapshot(p).weather.kind, kind);
+    p.cooldown = 3;
+    race.tick();
+    assert.equal(p.speed, base * ground, kind);
+    assert.equal(p.cooldown, 3 - (kind === "storm" ? 2 : 1) / 60, kind);
+    race.action(p, "jump");
+    const impulse = p.vy;
+    assert.equal(impulse, kind === "blizzard" ? 615 * 0.88 : 615, kind);
+    race.tick();
+    const gravity = kind === "typhoon" ? 0.62 : kind === "meteor" ? 1.3 : 1;
+    assert(Math.abs(p.vy - (impulse - (1550 * gravity) / 60)) < 1e-8, kind);
+    assert.equal(p.speed, base * air, kind);
+    race.action(p, "dive");
+    race.tick();
+    assert.equal(p.speed, base * (kind === "gale" ? 0.84 : air), kind);
+    p.cooldown = 0;
+    race.action(p, "dash");
+    race.tick();
+    assert.equal(p.speed, base * 1.95, kind);
+  }
+});
+
+test("常驻地面陷阱能跳过，流星能贴地穿过，护盾能挡，冲刺反制只得一次分", () => {
+  for (const kind of ["bolt", "sand", "meteor"] as const) {
+    const race = flatRace();
+    const a = race.join("直撞", 0),
+      b = race.join("绕行", 1),
+      c = race.join("护盾", 2),
+      d = race.join("冲刺", 3);
+    race.hazards = [{ kind, x: 100, y: 0 }];
+    for (const p of [a, b, c, d]) {
+      p.x = p.internal.safe = 0;
+      if (kind === "meteor" ? p !== b : p === b) race.action(p, "jump");
+    }
+    c.item = "shield";
+    race.action(c, "use");
+    race.action(d, "dash");
+    advance(race, 40);
+    assert(a.slow > 0, kind);
+    assert(b.x > 144 && !b.slow, kind);
+    assert(!c.shield && !c.slow, kind);
+    assert(!d.slow, kind);
+    const counters = kind === "sand" ? 0 : 1;
+    assert.equal(d.stormPlays, counters, kind);
+    assert.equal(d.score, Math.floor(d.x / 10) + 18 * counters, kind);
+  }
+});
+
+test("风口弹飞后仍可二段跳，主动急坠可压风得分", () => {
+  const race = flatRace();
+  const a = race.join("乘风", 1),
+    b = race.join("压风", 2);
+  b.x = a.x;
+  race.hazards = [{ x: 110, y: 0, kind: "vent" }];
+  race.action(b, "jump");
+  advance(race, 14);
+  race.action(b, "dive");
+  advance(race, 12);
+  assert(a.y > 0 && a.vy > 0);
+  assert.equal(a.jumps, 1);
+  race.action(a, "jump");
+  assert.equal(a.jumps, 2);
+  assert.equal(b.y, 0);
+  assert.equal(b.stormPlays, 1);
+  assert.equal(b.score, Math.floor(b.x / 10) + 18);
+});
+
+test("地面同帧跳跃和急坠不能刷压风分，弹射后可正常二段跳", () => {
+  const race = flatRace();
+  const p = race.join("跳跳", 0);
+  race.hazards = [{ x: 10, y: 0, kind: "vent" }];
+  race.action(p, "jump");
+  race.action(p, "dive");
+  race.tick();
+  assert.equal(p.stormPlays, 0);
+  assert.equal(p.diving, false);
+  assert(p.vy > 0);
+  race.action(p, "jump");
+  assert.equal(p.jumps, 2);
+});
+
+test("连跑六轮每三轮集齐六种天气，换牌不连抽同种，旧陷阱持续回收", () => {
+  let seed = 41;
+  const race = new Race(
+    () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+  );
+  const p = race.join("夜跑", 0);
+  const first = race.hazards[0];
+  const skies = new Set<string>(),
+    kinds = new Set<string>();
+  let last = "";
+  for (let i = 1; i <= 6; i++) {
+    for (const ticks of [420, 1200]) {
+      advance(race, ticks - race.ticks);
+      const { weather, hazards } = race.snapshot(p);
+      assert.equal(weather.phase, "active");
+      assert.notEqual(weather.kind, last);
+      last = weather.kind;
+      skies.add(last);
+      for (const h of hazards) assert(Math.abs(h.x - p.x) <= 2000);
+      for (const h of race.hazards) kinds.add(h.kind);
+      assert(race.hazards.length < 30);
+    }
+    advance(race, 1800 - race.ticks);
+    assert(!race.hazards.includes(first));
+    assert.equal(race.snapshot(p).weather.phase, "clear");
+    if (i % 3 === 0) {
+      assert.equal(skies.size, 6);
+      skies.clear();
+    }
+  }
+  assert.deepEqual(
+    kinds,
+    new Set(["sand", "bolt", "vent", "meteor", "weather"]),
+  );
 });

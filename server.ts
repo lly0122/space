@@ -5,6 +5,16 @@ import { extname } from "node:path";
 import type { WebSocket as Socket } from "ws";
 import { Party, type PartyObject } from "./party.ts";
 import {
+  Weather,
+  hazardKind,
+  hazards,
+  touchesHazard,
+  windSpeed,
+  weatherGravity,
+  type Hazard,
+  type WeatherFrame,
+} from "./weather.ts";
+import {
   catchGift,
   cycleGift,
   forgetParcels,
@@ -66,6 +76,7 @@ function runner(id: string, name: string, color: number, bot = false) {
     wins: 0,
     stars: 0,
     perfect: 0,
+    stormPlays: 0,
     prevScore: 0,
     prevRank: 0,
     fullRound: false,
@@ -77,7 +88,7 @@ function runner(id: string, name: string, color: number, bot = false) {
       struck: false,
       eligible: true,
       crossing: null as Prop | null,
-      seen: new Set<Prop | PartyObject>(),
+      seen: new Set<Prop | PartyObject | Hazard>(),
       diveY: 0,
       lastDiveRoof: -Infinity,
       notice: 0,
@@ -111,6 +122,8 @@ function hit(p: Runner, duration: number, msg: string) {
 
 export class Race {
   party = new Party();
+  weather: Weather;
+  hazards: Hazard[] = [];
   round = 1;
   ticks = 0;
   winners: string[] = [];
@@ -129,6 +142,7 @@ export class Race {
 
   constructor(random = Math.random) {
     this.random = random;
+    this.weather = new Weather(random);
     this.players[0]!.x = 90;
     this.players[1]!.x = -85;
     this.players[0].prank = "balloon";
@@ -159,16 +173,33 @@ export class Race {
       // 分段排序后追加，确保碰撞检测按 x 提前退出时不会漏掉金币。
       const mid = x + Math.round(w / 2);
       const features: Prop[] = [];
-      if (n % 3 !== 0) features.push({ x: mid, y, type: "spike" });
-      else features.push({ x: x + 110, y, type: "pad" });
+      // 保留摘星屋顶的精准飞跃。其余两种屋顶分别摆常驻陷阱和天气触发点。
+      const even = n % 2 === 0;
+      let lowCoins = n % 3 === 0;
+      if (n % 3 === 1) features.push({ type: "spike", x: mid, y });
+      else {
+        const seasonal = n % 3 === 0;
+        if (seasonal) features.push({ type: "pad", x: x + 110, y });
+        const kind = seasonal
+          ? "weather"
+          : hazards[Math.floor(this.random() * hazards.length)];
+        // 流星下方保留贴地路线。带加速板的金币屋顶把陷阱错开到金币之后。
+        if (kind === "meteor") lowCoins = true;
+        const center = seasonal && even ? x + w * 0.76 : mid;
+        const spread = seasonal && even ? 12 : 35;
+        this.hazards.push({
+          kind,
+          x: Math.round(center + (this.random() * 2 - 1) * spread),
+          y,
+        });
+      }
       if (n % 3 === 1) features.push({ x: mid, y: y + 190, type: "star" });
-      if (n % 2 === 1)
-        features.push({ x: x + w - 100, y: y + 24, type: "box" });
+      if (!even) features.push({ x: x + w - 100, y: y + 24, type: "box" });
       else
         for (let i = 0; i < 3; i++)
           features.push({
-            x: mid + (i - 1) * 53,
-            y: y + (n % 3 === 0 ? 10 : 80),
+            x: mid + (i - 1) * 53 - (n % 3 === 0 ? 30 : 0),
+            y: y + (lowCoins ? 10 : 80),
             type: "coin",
           });
       this.objects.push(...features.sort((a, b) => a.x - b.x));
@@ -249,6 +280,9 @@ export class Race {
         : p.jumps === 0
           ? 615
           : 550;
+      const weather = this.weather.at(this.ticks);
+      if (weather.phase === "active" && weather.kind === "blizzard")
+        p.vy *= 0.88;
       if (p.balloon > 0 && !s.floating) {
         p.vy *= 1.2;
         s.floating = true;
@@ -365,6 +399,44 @@ export class Race {
     s.seen.add(o);
   }
 
+  private encounter(p: Runner, weather: WeatherFrame, wasDiving: boolean) {
+    const s = p.internal;
+    for (const trap of this.hazards) {
+      if (trap.x > p.x + 44) break;
+      if (trap.x < p.x - 44 || s.seen.has(trap)) continue;
+      if (trap.kind === "weather" && weather.phase !== "active") continue;
+      const kind = hazardKind(trap, weather);
+      if (!kind || !touchesHazard(p, trap, kind)) continue;
+      // 每只猫独立结算一次。前方选手不会替后方选手消耗陷阱。
+      s.seen.add(trap);
+      if (
+        (s.dash && (kind === "bolt" || kind === "meteor")) ||
+        (wasDiving && kind === "vent" && s.diveY - trap.y >= 32)
+      ) {
+        p.score += 18;
+        p.stormPlays++;
+        say(
+          p,
+          (kind === "bolt"
+            ? "冲刺引雷"
+            : kind === "meteor"
+              ? "冲碎流星"
+              : "急坠压风") + " +18",
+        );
+      } else if (!s.dash) {
+        if (kind === "vent") {
+          p.diving = false;
+          p.vy = 685;
+          p.jumps = 1;
+          s.grace = 0;
+          say(p, "风口弹射！");
+        } else if (kind === "bolt") hit(p, 0.9, "触电减速！");
+        else if (kind === "sand") hit(p, 1.5, "陷入流沙！");
+        else hit(p, 1.2, "撞上流星！");
+      }
+    }
+  }
+
   finishRound() {
     forgetParcels(this.players);
     const order = [...this.players].sort((a, b) => b.score - a.score);
@@ -387,6 +459,7 @@ export class Race {
       p.score = p.internal.partialMeter = 0;
     }
     this.party.nextRound();
+    this.weather.nextRound(this.random);
     this.round++;
     this.ticks = 0;
   }
@@ -394,6 +467,8 @@ export class Race {
   tick() {
     if (this.players.length === 2) return;
     tickParcels(this.players);
+    const weather = this.weather.at(this.ticks);
+    const active = weather.phase === "active" ? weather.kind : undefined;
     const lead = this.players[0]!.x;
     const tail = this.players.at(-1)!.x;
     this.extend(lead + 2400);
@@ -401,10 +476,13 @@ export class Race {
       this.platforms.shift();
     while (this.objects.length && this.objects[0]!.x < tail - 2200)
       this.objects.shift();
+    while (this.hazards.length && this.hazards[0].x < tail - 2200)
+      this.hazards.shift();
     this.traps = this.traps.filter((t) => (t.ttl -= dt) > 0);
     for (const p of this.players) {
       const s = p.internal;
-      for (const k of ["boost", "shield", "slow", "cooldown"] as const)
+      p.cooldown = Math.max(0, p.cooldown - dt * (active === "storm" ? 2 : 1));
+      for (const k of ["boost", "shield", "slow"] as const)
         p[k] = Math.max(0, p[k] - dt);
       for (const k of [
         "notice",
@@ -437,7 +515,17 @@ export class Race {
           ((g && g.x + g.w - p.x < 70) ||
             this.objects.some(
               (o) => o.type === "spike" && o.x - p.x > 40 && o.x - p.x < 104,
-            )) &&
+            ) ||
+            this.hazards.some((h) => {
+              if (
+                h.x - p.x < 46 ||
+                h.x - p.x > 116 ||
+                (h.kind === "weather" && !active)
+              )
+                return false;
+              const kind = hazardKind(h, weather);
+              return kind === "sand" || kind === "bolt";
+            })) &&
           !p.jumps &&
           this.random() < 0.76
         )
@@ -462,7 +550,11 @@ export class Race {
             : p.spring
               ? 1.35
               : 1;
-      p.speed = (base + catchup) * speedScale * (p.ink && !s.dash ? 0.88 : 1);
+      p.speed =
+        (base + catchup) *
+        speedScale *
+        (p.ink && !s.dash ? 0.88 : 1) *
+        windSpeed(p, active);
       const oldX = p.x;
       p.x += p.speed * dt;
       // 只累计实际跑动，排除入场坐标和救援位移。
@@ -471,9 +563,17 @@ export class Race {
       p.score += meters;
       s.partialMeter -= meters;
       const oldY = p.y;
-      p.vy -= (this.party.lunar ? 1080 : 1550) * (s.floating ? 0.7 : 1) * dt;
+      const wasDiving = p.diving;
+      p.vy -=
+        (this.party.lunar ? 1080 : 1550) *
+        (s.floating ? 0.7 : 1) *
+        (p.diving ? 1 : weatherGravity(active)) *
+        dt;
       p.y += p.vy * dt;
-      if ((this.party.lunar || s.floating || p.spring) && p.y > 300) {
+      if (
+        (this.party.lunar || s.floating || p.spring || active === "typhoon") &&
+        p.y > 300
+      ) {
         p.y = 300;
         p.vy = 0;
       }
@@ -517,6 +617,7 @@ export class Race {
         continue;
       }
       for (const prop of s.seen) if (prop.x < p.x - 2000) s.seen.delete(prop);
+      this.encounter(p, weather, wasDiving);
       for (const o of this.objects) {
         if (o.x > p.x + (p.vacuum ? vacuumRadius : 54)) break;
         // 在尖刺中心测高度，完全离开碰撞范围后才兑现奖励。
@@ -564,8 +665,24 @@ export class Race {
 
   snapshot(p?: Runner, watcher?: object) {
     const x = p?.x ?? this.players[0]!.x;
+    const weather = this.weather.at(this.ticks);
     return {
       id: p?.id ?? null,
+      weather,
+      hazards: this.hazards.flatMap((h) => {
+        if (Math.abs(h.x - x) > 2000) return [];
+        const kind = hazardKind(h, weather);
+        return kind
+          ? [
+              {
+                x: h.x,
+                y: h.y,
+                kind,
+                warning: h.kind === "weather" && weather.phase === "warning",
+              },
+            ]
+          : [];
+      }),
       party: this.party.snapshot(),
       myVote: this.party.choice(p ?? watcher),
       round: this.round,

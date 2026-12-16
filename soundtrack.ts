@@ -82,6 +82,8 @@ const tracks: Record<"fish" | "dragon" | "moon", Track> = {
 };
 type Theme = keyof typeof tracks;
 const signals = {
+  forecast: [74, 67, 74],
+  weather: [59, 66, 71, 78],
   catch: [74, 81, 86],
   vote: [72, 76],
   cheer: [67, 71, 74, 79],

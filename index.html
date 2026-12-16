@@ -62,6 +62,11 @@
       <button class="heading" title="切换积分榜和距离榜">实时排名</button>
       <section></section>
       <button id="rival" title="点击排行锁定对手，按 Q 切换">切换对手</button>
+      <button id="weather-demo" title="循环预览六种天气，不影响其他玩家">
+        <canvas width="36" height="30"></canvas>
+        <div><b>天气预览</b><small></small></div>
+        ↻
+      </button>
     </aside>
     <div id="cup" hidden>
       <div><b></b><time></time></div>
@@ -83,6 +88,11 @@
       <div id="objective">
         <canvas width="44" height="34"></canvas>
         <div><b></b><span></span></div>
+      </div>
+      <div id="forecast" hidden>
+        <canvas width="36" height="30"></canvas>
+        <div><b></b><time></time><small></small></div>
+        <i></i>
       </div>
       <div id="unlock"></div>
     </div>

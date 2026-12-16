@@ -10,10 +10,17 @@ try {
     });
   const errors = [];
   const actions = [];
+  const weatherKinds = new Set();
+  const warnings = new Set();
+  const weatherFrames = new Map();
   let snapshot;
   a.on("websocket", (socket) =>
     socket.on("framereceived", ({ payload }) => {
       snapshot = JSON.parse(payload);
+      const { weather, round, remaining } = snapshot;
+      if (weather.phase === "active") weatherKinds.add(weather.kind);
+      if (weather.phase === "warning") warnings.add(weather.kind);
+      if (snapshot.id) weatherFrames.set(round + "-" + remaining, weather);
     }),
   );
   m.on("websocket", (socket) =>
@@ -42,6 +49,28 @@ try {
         await p.waitForTimeout(130);
         await p.screenshot({ path: "check-" + kind + ".png" });
       }
+      for (const kind of [
+        "gale",
+        "sand",
+        "storm",
+        "blizzard",
+        "typhoon",
+        "meteor",
+      ]) {
+        await p.click("#weather-demo");
+        await p.screenshot({ path: "check-sky-" + kind + ".png" });
+      }
+      await p.click("#weather-demo");
+      assert.match(await p.innerText("#weather-demo"), /天气预览/);
+      await p.click("#help");
+      assert.equal(await p.locator("#weather-guide canvas").count(), 10);
+      await p.screenshot({ path: "check-guide.png" });
+      await p.click("#close");
+    } else {
+      await p.setViewportSize({ width: 320, height: 568 });
+      await p.tap("#weather-demo");
+      await p.screenshot({ path: "check-demo-small.png" });
+      await p.setViewportSize({ width: 390, height: 844 });
     }
     await p.click("#invite");
     lan = await p.inputValue("article input");
@@ -130,6 +159,14 @@ try {
   await a.waitForSelector(".row.pinned", { timeout: 3000 });
   assert.match(await a.innerText("#gap"), /追追/);
   const observer = await b.newPage();
+  const observed = [];
+  observer.on("websocket", (socket) =>
+    socket.on("framereceived", ({ payload }) => {
+      const { round, remaining, weather } = JSON.parse(payload);
+      if (weather.phase === "active")
+        observed.push([round + "-" + remaining, weather]);
+    }),
+  );
   observer.on("pageerror", (e) => errors.push(e.message));
   await observer.goto(lan);
   await observer.click("#watch", { timeout: 4000 });
@@ -142,6 +179,15 @@ try {
   await a.waitForTimeout(500);
   assert(snapshot.party.cheer > 0);
   await a.screenshot({ path: "check-heart.png" });
+  await a.waitForSelector("#forecast[data-phase=active]", { timeout: 6000 });
+  await a.waitForTimeout(1300);
+  const sky = snapshot.weather.kind;
+  for (const p of [m, a, observer]) {
+    assert.equal(await p.getAttribute("#forecast", "data-sky"), sky);
+    assert.match(await p.innerText("#forecast"), /\d+s/);
+  }
+  await m.screenshot({ path: "check-weather-mobile.png" });
+  await a.screenshot({ path: "check-weather.png" });
   await a.waitForSelector("#ballot:not([hidden])", { timeout: 20000 });
   await a.keyboard.press("2");
   await m.tap("#ballot button:first-of-type");
@@ -174,6 +220,11 @@ try {
   await a.keyboard.press("1");
   await a.waitForTimeout(220);
   assert.deepEqual(snapshot.party.votes, [2, 1]);
+  await a.waitForSelector("#forecast[data-phase=active]", { timeout: 3500 });
+  await a.waitForTimeout(1000);
+  assert.equal(weatherKinds.size, 2);
+  assert.equal(warnings.size, 2);
+  await m.screenshot({ path: "check-weather-vote.png" });
   await a.waitForSelector("#finish", { timeout: 36000 });
   await m.waitForSelector("#finish", { timeout: 2000 });
   assert.match(await a.innerText("#finish"), /夺冠.*你第/);
@@ -205,7 +256,18 @@ try {
     await a.waitForTimeout(120);
     await a.screenshot({ path: "check-moon-run.png" });
     await m.screenshot({ path: "check-moon-mobile.png" });
+    await a.waitForSelector("#ballot:not([hidden])", { timeout: 16000 });
+    await a.waitForSelector("#forecast[data-phase=active]", { timeout: 4000 });
+    await a.waitForTimeout(1200);
+    assert.equal(weatherKinds.size, 6);
+    assert.equal(warnings.size, 6);
+    await a.screenshot({ path: "check-weather-moon.png" });
   }
+  const synced = observed.filter(([key]) => weatherFrames.has(key));
+  assert(synced.length > 40);
+  for (const [key, weather] of synced)
+    assert.deepEqual(weatherFrames.get(key), weather);
+  console.log("同步天气", [...weatherKinds], "一致的观战帧", synced.length);
   await observer.click("#exit");
   await observer.waitForSelector("#start");
   await observer.close();

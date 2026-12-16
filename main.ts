@@ -13,6 +13,12 @@ import {
   updateMail,
 } from "./mailbox";
 import { inkSplash } from "./parcelArt";
+import {
+  initWeather,
+  previewSky,
+  updateForecast,
+  weatherGuide,
+} from "./forecast";
 import "./index.css";
 import styles from "./game.module.less";
 document.body.classList.add(styles.game);
@@ -192,11 +198,14 @@ const items = {
 function show(html: string) {
   $("article").innerHTML = html;
   dialog.showModal();
+  dialog.scrollTop = 0;
 }
 $("#close").onclick = () => dialog.close();
-$("#help").onclick = () =>
+$("#help").onclick = () => {
   show(
-    `<h2>整蛊快递</h2>
+    `<h2>天台气象台</h2>
+    每轮两次变天。先预警 2.5 秒，再持续 8 秒。屋顶的橙色虚线代表即将启动的陷阱，实心陷阱已经生效。<div id="weather-guide"></div>
+    <h2>整蛊快递</h2>
     点排行榜锁定对手，再点取消。按 Q 或点榜下昵称也能换人。未锁定时寄给前一名，领跑时寄给第二名。
     <p><b>按 F 寄出，按 R 或点 ↻ 换包</b><br>
     墨汁乌贼　泼墨让对手减速 3 秒<br>
@@ -212,6 +221,8 @@ $("#help").onclick = () =>
       records() +
       "<p>完整参赛后记录成绩。</p><br>空格、点赛道或按右侧跳跃键起跳，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>冲刺（左下按钮或 Shift）</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>使用道具（左下按钮或 E）</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速指定对手，目标跟随快递<br>◎ 吸星　4 秒内吸收附近的金币和星星<br>◇ 反射镜　6 秒内反弹一次冰冻或快递<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
   );
+  weatherGuide();
+};
 $("#invite").onclick = () => {
   const url = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
     ? state?.lan
@@ -287,6 +298,7 @@ function update(frame: Frame) {
   document.body.classList.toggle("watching", watching);
   capture(frame, me?.id);
   updateParty(frame, previous, me, watching);
+  updateForecast(frame, !!me);
   updateCup(frame, me, watching, previous, beep);
   updateMail(frame, me, prev, watching);
   effects(frame, previous, me);
@@ -344,7 +356,9 @@ function update(frame: Frame) {
   if (me) {
     if (
       prev?.id === me.id &&
-      (me.stars > prev.stars || me.perfect > prev.perfect)
+      (me.stars > prev.stars ||
+        me.perfect > prev.perfect ||
+        me.stormPlays > prev.stormPlays)
     )
       beep(620, 1830, 0.28);
     else if (prev?.id === me.id && me.coins > prev.coins) beep(810, 1450);
@@ -377,8 +391,14 @@ function update(frame: Frame) {
               : me.boost
                 ? "加速"
                 : "");
+    // 雷暴剩余时间可能短于冷却时间，只有两者重叠的部分按双倍计算。
+    const { weather } = frame;
+    const saved =
+      weather.kind === "storm" && weather.phase === "active"
+        ? Math.min(weather.remaining, me.cooldown / 2)
+        : 0;
     $("[data-act=dash] span").textContent = me.cooldown
-      ? "冷却 " + Math.ceil(me.cooldown) + "s"
+      ? "冷却 " + Math.ceil(me.cooldown - saved) + "s"
       : "冲刺";
     $("[data-act=use]").classList.toggle("ready", !!me.item);
     $("[data-act=use] span").textContent = items[me.item];
@@ -403,6 +423,7 @@ function connect() {
   };
 }
 initParty(send);
+initWeather();
 function nextTarget() {
   if (me && state && !watching) {
     nextRival(state, me);
@@ -489,6 +510,7 @@ function render(now: number) {
   let visible = 0;
   if (!me || !state) {
     sky(c, w, h, cam, t);
+    previewSky(c, w, h, t);
     festival(c, w, h, cam, t, preview, 0.4, false, true);
     const cut = Math.round(w * 0.76);
     roof(c, -5, base, cut + 5, h);
@@ -502,7 +524,7 @@ function render(now: number) {
       prop(c, w * 0.64 + i * w * 0.051, base - 11 - i * 9, "coin", t);
     prop(c, w * 0.91, base - 28, "box", t);
   } else {
-    scenery(c, state, base, cam, t, now < feastUntil, me.jumps > 0);
+    scenery(c, state, base, cam, t, now < feastUntil, me.jumps > 0, dt);
     drawEffects(c, w, h, base, cam, t);
     const topScore = Math.max(...state.players.map((p) => p.score));
     const labels: { x: number; y: number }[] = [];

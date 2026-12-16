@@ -1692,3 +1692,195 @@
     }
   }
 }
+
+// 气象台和主题目标使用同一列，给赛道中央和双拇指操作留出空间。
+:global {
+  #weather-demo,
+  #forecast {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    text-align: left;
+    line-height: 1.35;
+    white-space: nowrap;
+    canvas {
+      flex-shrink: 0;
+    }
+    small {
+      display: block;
+      font-size: 12px;
+      color: #fff5df;
+    }
+  }
+  #weather-demo {
+    margin-top: 4px;
+    border-top: 1px solid #ffffff2b;
+    width: 100%;
+    color: #91ecfe;
+    font-size: 16px;
+    padding: 6px 0 0;
+    div {
+      flex: 1;
+    }
+    b {
+      font-size: 14px;
+    }
+  }
+  .playing #weather-demo {
+    display: none;
+  }
+  #forecast {
+    --accent: #98efff;
+    position: relative;
+    overflow: hidden;
+    width: fit-content;
+    margin-top: 7px;
+    padding: 5px 10px 7px 4px;
+    font-size: 14px;
+    background: #211838ed;
+    box-shadow: 0 2px @ink;
+    border: 2px solid @ink;
+    border-radius: 10px;
+    color: var(--accent);
+    text-shadow: none;
+    time {
+      margin-left: 8px;
+      font-size: 12px;
+      color: white;
+      font-variant-numeric: tabular-nums;
+    }
+    i {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      background: currentColor;
+      transform-origin: left;
+    }
+    &[data-sky="gale"] {
+      --accent: #87ffba;
+    }
+    &[data-sky="sand"],
+    &[data-sky="meteor"] {
+      --accent: #ffb077;
+    }
+    &[data-sky="typhoon"] {
+      --accent: #e2b7ff;
+    }
+    &[data-sky="storm"] {
+      --accent: #ffe66c;
+    }
+    &[data-phase="warning"] {
+      --accent: #ffd363;
+      border-color: #ffa95e;
+      background: #492845f7;
+    }
+  }
+  #weather-guide {
+    margin: 12px 0 22px;
+    div {
+      display: grid;
+      grid-template-columns: 38px 4.2em minmax(0, 1fr);
+      gap: 6px;
+      align-items: center;
+      border-bottom: 1px solid #ffffff20;
+      padding: 8px 0;
+      line-height: 1.5;
+      font-size: 14px;
+    }
+    canvas {
+      margin: 0;
+    }
+    h3 {
+      color: @gold;
+      margin: 16px 0 4px;
+    }
+  }
+  #close {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    width: 33px;
+    height: 33px;
+    line-height: 1;
+    border-radius: 9px;
+    background: #4a347a;
+  }
+  @media (max-height: 620px), (max-width: 960px) {
+    #forecast,
+    #weather-demo {
+      gap: 3px;
+      font-size: 12px;
+      canvas {
+        width: 26px;
+      }
+      small {
+        font-size: 11px;
+      }
+      b {
+        font-size: 12px;
+      }
+    }
+    #forecast {
+      margin-top: 4px;
+      padding: 2px 5px 5px 2px;
+      time {
+        margin-left: 5px;
+        font-size: 11px;
+      }
+    }
+    #weather-demo {
+      padding-top: 4px;
+    }
+  }
+  @media (max-width: 740px) and (orientation: landscape),
+    (max-height: 740px) and (orientation: portrait) {
+    #forecast canvas {
+      display: none;
+    }
+    #forecast {
+      padding-left: 5px;
+    }
+  }
+  @media (max-width: 540px) and (orientation: portrait) {
+    body:not(.playing) section {
+      max-height: 69px;
+    }
+  }
+  @media (max-height: 800px) and (orientation: portrait) {
+    main {
+      top: 48%;
+    }
+    body:not(.playing) section {
+      max-height: 46px;
+    }
+    #weather-demo small {
+      display: none;
+    }
+    #weather-demo {
+      padding-top: 1px;
+      margin-top: 1px;
+    }
+  }
+  @media (max-height: 600px) and (orientation: portrait) {
+    .brand .en {
+      display: none;
+    }
+    main {
+      top: 49%;
+    }
+  }
+  @media (max-height: 360px) and (orientation: landscape),
+    (max-width: 360px) and (orientation: portrait) {
+    .touch.playing #unlock {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      max-width: 100%;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+  }
+}

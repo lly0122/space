@@ -2,10 +2,18 @@ import { sky, cat, roof, prop, type C } from "./art";
 import { festival, festivalProp, carriedFish } from "./festival";
 import { adorn } from "./wardrobe";
 import { prankAura, parcelFlight, unpackBurst } from "./parcelArt";
+import { drawWeather } from "./weatherArt";
+import { drawHazard } from "./hazardArt";
 import type { Race } from "./server";
 type Frame = ReturnType<Race["snapshot"]>;
 type Player = Frame["players"][number];
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+const hazardTips = {
+  bolt: "冲刺 +18",
+  sand: "跳过流沙",
+  vent: "急坠 +18",
+  meteor: "贴地通过",
+};
 
 export function scenery(
   c: C,
@@ -15,6 +23,7 @@ export function scenery(
   t: number,
   feast: boolean,
   showLandings: boolean,
+  dt: number,
 ) {
   const { width: w, height: h } = c.canvas;
   const { party } = frame;
@@ -46,6 +55,8 @@ export function scenery(
     feast,
     false,
   );
+  const clock = 30 - frame.remaining + dt;
+  drawWeather(c, w, h, cam, clock, frame.weather);
   for (const p of frame.platforms) {
     const x = p.x / 2 - cam,
       y = base - p.y / 2;
@@ -75,6 +86,26 @@ export function scenery(
     else prop(c, x, y, o.type, t);
   }
   if (fish) festivalProp(c, fish.x / 2 - cam, base - fish.y / 2, "fish", t);
+  for (const trap of frame.hazards) {
+    const x = Math.round(trap.x / 2 - cam),
+      y = Math.round(base - trap.y / 2);
+    if (x < -40 || x > w + 40) continue;
+    drawHazard(c, trap.kind, x, y, clock, trap.warning);
+    if (x < w * 0.21 || x > w - 24) continue;
+    c.save();
+    c.fillStyle = "#241b49";
+    c.fillRect(x - 27, y + 10, 54, 16);
+    c.fillStyle = trap.warning ? "#ffb260" : "#fff4bd";
+    c.font = "bold 10px Microsoft YaHei, sans-serif";
+    c.textAlign = "center";
+    c.fillText(
+      trap.warning ? "即将启动" : hazardTips[trap.kind],
+      x,
+      y + 22,
+      52,
+    );
+    c.restore();
+  }
 }
 
 export function runnerSprite(

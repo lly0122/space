@@ -57,6 +57,7 @@ export function capture(frame: Frame, id?: string) {
       };
   };
   if (last && old) {
+    if (p.stormPlays > old.stormPlays) consider(9, "极限反击");
     if (p.unpacked > old.unpacked) consider(12, "空中拆包");
     if (p.returns > old.returns) consider(11, "完美退件");
     if (p.sentGifts > old.sentGifts) consider(4, "整蛊快递");
@@ -123,7 +124,7 @@ export function playClip(dialog: HTMLDialogElement) {
     const base = 204,
       cam = (focus.x + focus.speed * dt) / 2 - 157;
     c.lineWidth = 1;
-    scenery(c, frame, base, cam, position / 1000, false, focus.jumps > 0);
+    scenery(c, frame, base, cam, position / 1000, false, focus.jumps > 0, dt);
     const labels: { x: number; y: number; name: string; mine: boolean }[] = [];
     for (const p of [...frame.players.filter((p) => p !== focus), focus]) {
       const x = (p.x + p.speed * dt) / 2 - cam,
