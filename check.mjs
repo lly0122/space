@@ -96,6 +96,41 @@ try {
   await m.touchscreen.tap(425, 190);
   await m.screenshot({ path: "checkland.png" });
   assert.equal(actions.filter((x) => x === "jump").length, 3);
+  for (const page of [m, a]) {
+    assert.match(await page.innerText("#gap"), /我 · (领先|落后) .+ 米/);
+    await page.locator(".heading").click();
+    await page.waitForFunction(
+      () => document.querySelector(".row b").textContent.endsWith("m"),
+      null,
+      { timeout: 1200 },
+    );
+    await page.locator(".heading").click();
+    await page.waitForFunction(
+      () => document.querySelector(".row b").textContent.endsWith("分"),
+      null,
+      { timeout: 1200 },
+    );
+  }
+  await a.locator(".row").filter({ hasText: "追追" }).click();
+  await a.waitForSelector(".row.pinned", { timeout: 3000 });
+  assert.match(await a.innerText("#gap"), /追追/);
+  const observer = await b.newPage();
+  observer.on("pageerror", (e) => errors.push(e.message));
+  await observer.goto(lan);
+  await observer.click("#watch", { timeout: 4000 });
+  await observer.waitForSelector(".watching #cup");
+  assert.match(await observer.innerText("#gap"), /领跑者 · 领先/);
+  assert.equal(await observer.locator(".row").count(), 4);
+  await observer.screenshot({ path: "checkwatch.png" });
+  await a.waitForSelector("#finish", { timeout: 36000 });
+  await m.waitForSelector("#finish", { timeout: 2000 });
+  assert.match(await a.innerText("#finish"), /夺冠.*你第/);
+  assert.match(await m.innerText("#cup"), /金币双倍/);
+  assert.ok(await a.evaluate(() => Number(localStorage.getItem("best-0")) > 0));
+  await a.screenshot({ path: "checkcup.png" });
+  await observer.click("#exit");
+  await observer.waitForSelector("#start");
+  await observer.close();
   await a.click("#exit");
   await m.waitForFunction(() => document.querySelectorAll(".row").length === 3);
   await m.tap("#exit");

@@ -200,7 +200,34 @@ export function prop(c: C, x: number, y: number, type: string, t: number) {
   const r = painter(c);
   x = Math.round(x);
   y = Math.round(y);
-  if (type === "coin") {
+  if (type === "star") {
+    y += Math.round(Math.sin(t * 5) * 2) - 8;
+    const rows = [1, 2, 2, 3, 8, 8, 7, 6, 5, 5, 6, 6, 6, 2];
+    for (let j = 0; j < rows.length; j++) {
+      const b = rows[j];
+      r(x - b - 1, y + j - 8, 2 * b + 2, 2, "#773477");
+      r(x - b, y + j - 8, 2 * b, 1, j < 7 ? "#fff484" : "#ffc526");
+    }
+    for (let i = 0; i < 4; i++)
+      r(x - i - 1, y + 2 + i, 2 * i + 2, 1, "#773477");
+    for (const dx of [-3, 2]) r(x + dx, y - 2, 2, 3, ink);
+    for (let i = 0; i < 4; i++) {
+      const a = t * 2 + (i * Math.PI) / 2;
+      r(x + 12 * Math.cos(a), y + 12 * Math.sin(a), 2, 2, "#fff");
+    }
+  } else if (type === "pad") {
+    r(x - 19, y - 5, 38, 6, ink);
+    r(x - 18, y - 4, 36, 4, "#10e5c3");
+    for (let i = -2; i <= 2; i++)
+      for (let k = -3; k <= 3; k++)
+        r(
+          x + i * 7 - Math.abs(k),
+          y - 6 + k,
+          3,
+          1,
+          (Math.floor(t * 8) - i) % 5 === 0 ? "#fff" : "#89ffdd",
+        );
+  } else if (type === "coin") {
     y += Math.round(Math.sin(t * 4 + x * 0.01) * 1.3);
     r(x - 4, y - 11, 8, 11, "#aa4d32");
     r(x - 5, y - 9, 10, 7, "#b94f36");

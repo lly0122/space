@@ -1,9 +1,12 @@
+import { pin, pinned } from "./minimap";
 import "./index.css";
 import styles from "./game.module.less";
 document.body.classList.add(styles.game);
 import QRCode from "qrcode";
 import { cat, sky, roof, prop, colors } from "./art";
 import type { Race } from "./server";
+import { cupRank, records, updateCup } from "./cup";
+import { effects, drawEffects } from "./effects";
 type Frame = ReturnType<Race["snapshot"]> & { lan: string };
 type Player = Frame["players"][number];
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
@@ -34,8 +37,8 @@ async function enterLandscape() {
       await document.documentElement.requestFullscreen();
       autoFullscreen = true;
     }
-    if (joining) await orientation?.lock?.("landscape");
-    if (!joining) leaveLandscape();
+    if (joining || watching) await orientation?.lock?.("landscape");
+    if (!joining && !watching) leaveLandscape();
   } catch {
     // 部分浏览器只允许页面内横屏。
   }
@@ -69,7 +72,21 @@ function icon(k: keyof typeof paths) {
   );
 }
 $("#invite").innerHTML = icon("invite") + "邀请好友";
-$(".heading").innerHTML = icon("trophy") + "实时排名";
+let distanceBoard = false,
+  watching = false;
+function boardTitle() {
+  $(".heading").innerHTML =
+    icon("trophy") + (distanceBoard ? "距离榜" : "积分榜") + " ⇄";
+}
+boardTitle();
+$(".heading").onclick = () => {
+  distanceBoard = !distanceBoard;
+  boardTitle();
+};
+$("#watch").onclick = () => {
+  watching = true;
+  void enterLandscape();
+};
 $("#shuffle").innerHTML = icon("shuffle");
 $("#full").innerHTML = icon("full");
 $("#full").onclick = () =>
@@ -150,7 +167,9 @@ function show(html: string) {
 $("#close").onclick = () => dialog.close();
 $("#help").onclick = () =>
   show(
-    "<h2>怎么玩</h2>自动奔跑，跑得越远，排名越高。<br>空格、点赛道或按右侧跳跃键起跳，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>冲刺（左下按钮或 Shift）</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>使用道具（左下按钮或 E）</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速前方对手，领先时攻击第二名<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
+    "<h2>怎么玩</h2>每轮 30 秒，积分最高者夺冠，赛道不停。<br>每米 1 分，金币 5 分，高空星星 30 分。<br>低空擦过尖刺得 20 分，每三连加速，受伤或掉坑断连。<br>蓝绿色箭头可加速，金币与精准双倍轮流登场。<p>小地图向右为前方，金圈标出自己。点击对手昵称锁定距离，再点取消。点榜头切换积分和距离。</p><b>本机各模式最高分</b><br>" +
+      records() +
+      "<p>完整参赛后记录成绩。</p><br>空格、点赛道或按右侧跳跃键起跳，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>冲刺（左下按钮或 Shift）</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>使用道具（左下按钮或 E）</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速前方对手，领先时攻击第二名<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
   );
 $("#invite").onclick = () => {
   const url = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
@@ -188,14 +207,29 @@ $("form").onsubmit = (e) => {
 };
 $("#exit").onclick = () => {
   joining = false;
+  watching = false;
+  pin("");
   leaveLandscape();
   send("leave");
 };
 function update(frame: Frame) {
   const prev = me;
+  const previous = state;
   state = frame;
   at = performance.now();
-  me = frame.players.find((p) => p.id === frame.id);
+  const live = frame.players.some((p) => !p.bot);
+  if (watching && !live) {
+    watching = false;
+    leaveLandscape();
+  }
+  me = watching
+    ? frame.players[0]
+    : frame.players.find((p) => p.id === frame.id);
+  $("#watch").hidden = !live || !!me;
+  $("footer").hidden = watching;
+  document.body.classList.toggle("watching", watching);
+  updateCup(frame, me, watching, previous, beep);
+  effects(frame, previous, me);
   $("main").hidden = !!me;
   $("#exit").hidden = $("#hud").hidden = !me;
   document.body.classList.toggle("playing", !!me);
@@ -203,41 +237,62 @@ function update(frame: Frame) {
   $("#status span").textContent =
     frame.players.filter((p) => !p.bot).length + " 人在跑";
   start.disabled = false;
-  const key =
-    frame.players.map((p) => p.id + p.name + p.color).join(",") + frame.id;
+  const rows = distanceBoard
+    ? frame.players
+    : [...frame.players].sort((a, b) => b.score - a.score);
+  const key = JSON.stringify([distanceBoard, frame.id, rows.map((p) => p.id)]);
   if (key !== rankKey) {
     rankKey = key;
     board.replaceChildren();
-    frame.players.forEach((p, i) => {
-      const row = document.createElement("div");
-      row.className = "row" + (me === p ? " me" : "");
+    rows.forEach((p) => {
+      const row = document.createElement("button");
+      row.title = "点击锁定或取消距离追踪";
+      row.onclick = () => {
+        if (me && !watching) pin(p === me || p.id === me.id ? "" : p.id);
+      };
+      row.className = "row" + (frame.id === p.id ? " me" : "");
       row.innerHTML =
-        "<em>" +
-        (i + 1) +
-        '</em><canvas width="80" height="66"></canvas><span></span><small>' +
-        (p.bot ? "AI" : me === p ? "我" : "") +
+        '<em></em><canvas width="80" height="66"></canvas><span></span><small>' +
+        (p.bot ? "AI" : frame.id === p.id ? "我" : "") +
         "</small><b></b>";
       avatar(row.querySelector("canvas")!, p.color);
       row.querySelector("span")!.textContent = p.name;
       board.append(row);
     });
   }
-  frame.players.forEach(
-    (p, i) =>
-      (board.children[i].querySelector("b")!.textContent =
-        Math.max(0, Math.floor(p.x / 10)) + "m"),
-  );
+  rows.forEach((p, i) => {
+    const row = board.children[i];
+    row.classList.toggle("pinned", p.id === pinned);
+    row.querySelector("em")!.textContent = String(
+      distanceBoard ? i + 1 : cupRank(rows, p),
+    );
+    row.querySelector("b")!.textContent = distanceBoard
+      ? Math.max(0, Math.floor(p.x / 10)) + "m"
+      : p.score + "分";
+  });
   $("#msg").textContent = me?.msg || "";
   if (me) {
-    if (prev && me.coins > prev.coins) beep(810, 1450);
+    if (
+      prev?.id === me.id &&
+      (me.stars > prev.stars || me.perfect > prev.perfect)
+    )
+      beep(620, 1830, 0.28);
+    else if (prev?.id === me.id && me.coins > prev.coins) beep(810, 1450);
     if (prev && me.slow > prev.slow) beep(215, 70, 0.25);
     if (me.item && me.item !== prev?.item) beep(550, 1280, 0.2);
-    $("strong").textContent = Math.max(0, Math.floor(me.x / 10)) + " m";
+    $("strong").textContent = me.score + " 分";
     const level = stage(me.x);
-    $("#zone").textContent = "第 " + (level + 1) + " 关 · " + zones[level % 3];
+    $("#zone").textContent =
+      "第 " +
+      (level + 1) +
+      " 关 · " +
+      zones[level % 3] +
+      " · " +
+      Math.max(0, Math.floor(me.x / 10)) +
+      "m";
     $("#hud span").textContent =
       "第 " +
-      (frame.players.indexOf(me) + 1) +
+      cupRank(frame.players, me) +
       " 名　● " +
       me.coins +
       "　" +
@@ -273,7 +328,7 @@ function connect() {
 }
 connect();
 function action(type: string) {
-  if (!me || dialog.open) return;
+  if (!me || watching || dialog.open) return;
   send(type);
   if (type === "jump" && me.jumps < 2) beep(300 + me.jumps * 150, 850);
   if (type === "dash" && !me.cooldown) beep(120, 960, 0.2);
@@ -364,6 +419,8 @@ function render(now: number) {
       roof(c, p.x / 2 - cam, base - p.y / 2, p.w / 2 + 1, h);
     for (const o of state.objects)
       prop(c, o.x / 2 - cam, base - o.y / 2, o.type, t);
+    drawEffects(c, w, h, base, cam, t);
+    const topScore = Math.max(...state.players.map((p) => p.score));
     const labels: { x: number; y: number }[] = [];
     for (const p of [...state.players.filter((p) => p !== me), me]) {
       const x = (p.x + p.speed * dt) / 2 - cam,
@@ -393,7 +450,9 @@ function render(now: number) {
       const tag =
         (names.children[visible++] as HTMLElement) ??
         names.appendChild(document.createElement("span"));
-      const label = p === me ? "▼ 我" : p.name;
+      const label =
+        (p.score === topScore && p.score > 0 ? "♛ " : "") +
+        (p.id === state.id ? "▼ 我" : p.name);
       if (tag.textContent !== label) tag.textContent = label;
       tag.style.color = p === me ? "#ffdf57" : colors[p.color];
       tag.style.transform =

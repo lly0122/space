@@ -5,12 +5,17 @@ import { extname } from "node:path";
 import type { WebSocket as Socket } from "ws";
 
 type Item = "boost" | "ice" | "shield" | "trap";
-type Prop = { x: number; y: number; type: "coin" | "box" | "spike" | "trap" };
+type Prop = {
+  x: number;
+  y: number;
+  type: "coin" | "box" | "spike" | "trap" | "star" | "pad";
+};
 type Platform = { x: number; y: number; w: number };
 type Runner = ReturnType<typeof runner>;
 const items: Item[] = ["boost", "ice", "shield", "trap"];
 const labels = { boost: "加速", ice: "冰冻", shield: "护盾", trap: "陷阱" };
 const dt = 1 / 60;
+const roundTicks = 30 * 60;
 function runner(id: string, name: string, color: number, bot = false) {
   return {
     id,
@@ -29,7 +34,18 @@ function runner(id: string, name: string, color: number, bot = false) {
     jumps: 0,
     msg: "",
     coins: 0,
+    score: 0,
+    combo: 0,
+    wins: 0,
+    stars: 0,
+    perfect: 0,
+    prevScore: 0,
+    prevRank: 0,
+    fullRound: false,
     internal: {
+      partialMeter: 0,
+      eligible: true,
+      crossing: null as Prop | null,
       seen: new Set<Prop>(),
       notice: 0,
       safe: 0,
@@ -51,6 +67,8 @@ function hit(p: Runner, duration: number, msg: string) {
     p.shield = 0;
     say(p, "护盾抵挡！");
   } else {
+    p.combo = 0;
+    p.internal.crossing = null;
     p.slow = duration;
     p.boost = 0;
     say(p, msg);
@@ -58,6 +76,9 @@ function hit(p: Runner, duration: number, msg: string) {
 }
 
 export class Race {
+  round = 1;
+  ticks = 0;
+  winners: string[] = [];
   players = [runner("a", "橘子汽水", 1, true), runner("b", "薄荷糖", 2, true)];
   platforms: Platform[] = [{ x: -2400, y: 0, w: 3090 }];
   objects: Prop[] = [
@@ -98,17 +119,22 @@ export class Race {
           y: Math.max(y, prev.y) + (i === 1 ? 98 : 70),
           type: "coin",
         });
-      if (n % 3 !== 0)
-        this.objects.push({ x: x + Math.round(w / 2), y, type: "spike" });
+      // 分段排序后追加，确保碰撞检测按 x 提前退出时不会漏掉金币。
+      const mid = x + Math.round(w / 2);
+      const features: Prop[] = [];
+      if (n % 3 !== 0) features.push({ x: mid, y, type: "spike" });
+      else features.push({ x: x + 110, y, type: "pad" });
+      if (n % 3 === 1) features.push({ x: mid, y: y + 190, type: "star" });
       if (n % 2 === 1)
-        this.objects.push({ x: x + w - 100, y: y + 24, type: "box" });
+        features.push({ x: x + w - 100, y: y + 24, type: "box" });
       else
         for (let i = 0; i < 3; i++)
-          this.objects.push({
-            x: x + Math.round(w / 2) + (i - 1) * 53,
+          features.push({
+            x: mid + (i - 1) * 53,
             y: y + (n % 3 === 0 ? 10 : 80),
             type: "coin",
           });
+      this.objects.push(...features.sort((a, b) => a.x - b.x));
     }
   }
 
@@ -133,6 +159,7 @@ export class Race {
       if (!this.ground(p.x)) p.vy = 220;
     }
     p.internal.safe = 2;
+    p.internal.eligible = this.ticks <= 120;
     this.players.push(p);
     this.players.sort((a, b) => b.x - a.x);
     return p;
@@ -156,6 +183,7 @@ export class Race {
       s.grace = 0;
     }
     if (type === "dash" && p.cooldown <= 0) {
+      s.crossing = null;
       p.cooldown = 5;
       s.dash = 0.55;
       p.slow = 0;
@@ -201,24 +229,64 @@ export class Race {
 
   collect(p: Runner, o: Prop) {
     const s = p.internal;
-    if (s.seen.has(o) || Math.abs(o.x - p.x) > (o.type === "coin" ? 28 : 35))
+    if (
+      s.seen.has(o) ||
+      Math.abs(o.x - p.x) >
+        (o.type === "coin" ? 28 : o.type === "pad" ? 54 : 35)
+    )
       return;
     if (
       p.y + 46 < o.y ||
-      p.y > o.y + { coin: 24, spike: 32, box: 38, trap: 20 }[o.type]
+      p.y >
+        o.y +
+          { coin: 24, spike: 32, box: 38, trap: 20, star: 32, pad: 10 }[o.type]
     )
       return;
-    if (o.type === "box") {
+    if (o.type === "star") {
+      p.stars++;
+      p.score += 30;
+      say(p, "摘星 +30");
+    } else if (o.type === "pad") {
+      p.slow = 0;
+      p.boost = Math.max(p.boost, 1.25);
+      say(p, "加速带！");
+    } else if (o.type === "box") {
       if (p.item) return;
       p.item = items[Math.floor(this.random() * 4)]!;
       say(p, "获得" + labels[p.item]);
     } else if (o.type === "coin") {
+      p.score += this.round % 3 === 2 ? 10 : 5;
       if (++p.coins % 5 === 0) {
         p.boost = Math.max(p.boost, 0.8);
         say(p, "金币加速！");
       }
-    } else hit(p, 1.25, "撞到尖刺！");
+    } else {
+      s.crossing = null;
+      hit(p, 1.25, "撞到尖刺！");
+    }
     s.seen.add(o);
+  }
+
+  finishRound() {
+    const order = [...this.players].sort((a, b) => b.score - a.score);
+    this.winners = [];
+    let rank = 1;
+    let lastScore = -1;
+    for (const [i, p] of order.entries()) {
+      if (p.score !== lastScore) rank = i + 1;
+      if (rank === 1) {
+        p.wins++;
+        this.winners.push(p.name);
+      }
+      lastScore = p.score;
+      p.prevScore = p.score;
+      p.prevRank = rank;
+      p.fullRound = p.internal.eligible;
+      p.internal.eligible = true;
+      p.score = p.internal.partialMeter = 0;
+    }
+    this.round++;
+    this.ticks = 0;
   }
 
   tick() {
@@ -267,7 +335,13 @@ export class Race {
       const catchup = Math.min(165, Math.max(0, gap - 100) * 0.24);
       p.speed =
         (base + catchup) * (s.dash ? 1.95 : p.slow ? 0.42 : p.boost ? 1.47 : 1);
+      const oldX = p.x;
       p.x += p.speed * dt;
+      // 只累计实际跑动，排除入场坐标和救援位移。
+      s.partialMeter += (p.speed * dt) / 10;
+      const meters = Math.floor(s.partialMeter);
+      p.score += meters;
+      s.partialMeter -= meters;
       const oldY = p.y;
       p.vy -= 1550 * dt;
       p.y += p.vy * dt;
@@ -279,6 +353,8 @@ export class Race {
         s.grace = 0.1;
       } else if (!s.grace && !p.jumps) p.jumps = 1;
       if (p.y < -220) {
+        p.combo = 0;
+        s.crossing = null;
         // 落坑后由最近的前方平台接住，短暂停顿
         const landing = g ?? this.platforms.find((v) => v.x > p.x)!;
         p.x = Math.max(p.x, landing.x + 12);
@@ -287,11 +363,34 @@ export class Race {
         s.wait = 0.56;
         s.safe = 1.5;
         say(p, "救援中…");
+        continue;
       }
       for (const prop of s.seen) if (prop.x < p.x - 2000) s.seen.delete(prop);
       for (const o of this.objects) {
-        if (o.x > p.x + 45) break;
+        if (o.x > p.x + 54) break;
+        // 在尖刺中心测高度，完全离开碰撞范围后才兑现奖励。
+        if (
+          o.type === "spike" &&
+          oldX < o.x &&
+          p.x >= o.x &&
+          !s.dash &&
+          !s.seen.has(o) &&
+          p.y > o.y + 32 &&
+          p.y <= o.y + 92
+        )
+          s.crossing = o;
         this.collect(p, o);
+      }
+      if (s.crossing && p.x > s.crossing.x + 35) {
+        s.crossing = null;
+        p.perfect++;
+        p.combo++;
+        const points = this.round % 3 === 0 ? 40 : 20;
+        p.score += points;
+        if (p.combo % 3 === 0) {
+          p.boost = Math.max(p.boost, 1.6);
+          say(p, `${p.combo} 连击加速！`);
+        } else say(p, `精准飞跃 +${points}`);
       }
       for (const t of this.traps) {
         if (
@@ -307,12 +406,16 @@ export class Race {
       }
     }
     this.players.sort((a, b) => b.x - a.x);
+    if (++this.ticks === roundTicks) this.finishRound();
   }
 
   snapshot(p?: Runner) {
     const x = p?.x ?? this.players[0]!.x;
     return {
       id: p?.id ?? null,
+      round: this.round,
+      remaining: (roundTicks - this.ticks) / 60,
+      winners: this.winners,
       players: this.players.map(({ internal, ...v }) => ({
         ...v,
         dash: internal.dash,
@@ -325,7 +428,7 @@ export class Race {
           (o) => Math.abs(o.x - x) < 2000 && !p?.internal.seen.has(o),
         ),
         ...this.traps.filter((t) => t.ttl > 0),
-      ],
+      ].sort((a, b) => a.x - b.x),
     };
   }
 }

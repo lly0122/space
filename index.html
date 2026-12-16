@@ -13,6 +13,7 @@
     <header>
       <div id="status"><i></i><span>连接中</span></div>
       <button id="invite" title="邀请好友">邀请好友</button>
+      <button id="watch" hidden>观战</button>
       <div class="gap"></div>
       <button id="sound" aria-label="音效"></button
       ><button id="help" aria-label="玩法说明">?</button
@@ -39,12 +40,26 @@
       </form>
     </main>
     <aside>
-      <div class="heading">实时排名</div>
+      <button class="heading" title="切换积分榜和距离榜">实时排名</button>
       <section></section>
     </aside>
+    <div id="cup" hidden>
+      <div><b></b><time></time></div>
+      <div id="clock"><i></i></div>
+      <canvas
+        id="map"
+        width="600"
+        height="52"
+        aria-label="全员赛道位置"
+      ></canvas>
+      <div id="gap"></div>
+      <div id="goal"></div>
+    </div>
+    <div id="finish" hidden></div>
     <div id="hud" hidden>
       <div id="zone"></div>
       <strong></strong><span></span>
+      <div id="combo"></div>
     </div>
     <div id="msg"></div>
     <footer>
