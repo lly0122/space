@@ -1,0 +1,359 @@
+import "./index.css";
+import styles from "./game.module.less";
+document.body.classList.add(styles.game);
+import QRCode from "qrcode";
+import { cat, sky, roof, prop, colors } from "./art";
+import type { Race } from "./server";
+type Frame = ReturnType<Race["snapshot"]> & { lan: string };
+type Player = Frame["players"][number];
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector)!;
+const canvas = $<HTMLCanvasElement>("#scene"),
+  c = canvas.getContext("2d")!,
+  input = $<HTMLInputElement>("input"),
+  start = $<HTMLButtonElement>("#start"),
+  dialog = $<HTMLDialogElement>("dialog"),
+  board = $("section");
+const paths = {
+  invite:
+    "M2 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2 M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M20 7v6m-3-3h6",
+  full: "M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6",
+  sound: "M3 9h4l5-5v16l-5-5H3z M16 8q4 4 0 8M19 5q7 7 0 14",
+  mute: "M3 9h4l5-5v16l-5-5H3z M16 9l6 6m0-6-6 6",
+  trophy:
+    "M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v6m-5 0h10",
+  shuffle: "M4 4h16v16H4z M8 8h.2m7.8 0h.2M12 12h.2M8 16h.2m7.8 0h.2",
+};
+function icon(k: keyof typeof paths) {
+  return (
+    '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+    paths[k] +
+    '"/></svg>'
+  );
+}
+$("#invite").innerHTML = icon("invite") + "邀请好友";
+$(".heading").innerHTML = icon("trophy") + "实时排名";
+$("#shuffle").innerHTML = icon("shuffle");
+$("#full").innerHTML = icon("full");
+$("#full").onclick = () =>
+  document.fullscreenElement
+    ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen?.();
+let audio: AudioContext | undefined,
+  sound = localStorage.mute !== "1";
+function beep(freq: number, end: number, duration = 0.12) {
+  if (!sound || !window.AudioContext) return;
+  audio ??= new AudioContext();
+  const a = audio,
+    o = a.createOscillator(),
+    g = a.createGain(),
+    t = a.currentTime;
+  o.type = "square";
+  o.frequency.value = freq;
+  o.frequency.exponentialRampToValueAtTime(end, t + duration);
+  g.gain.value = 0.038;
+  g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+  o.connect(g).connect(a.destination);
+  o.start();
+  o.stop(t + duration);
+}
+function volume() {
+  $("#sound").innerHTML = icon(sound ? "sound" : "mute");
+}
+volume();
+$("#sound").onclick = () => {
+  sound = !sound;
+  localStorage.mute = sound ? "0" : "1";
+  volume();
+  beep(400, 800);
+};
+let color = Number(localStorage.skin) || 0;
+function avatar(el: HTMLCanvasElement, n: number) {
+  const a = el.getContext("2d")!;
+  a.clearRect(0, 0, 80, 66);
+  cat(a, 40, 33, n, 5, 0, true);
+}
+avatar($("#face"), color);
+$("#skin").onclick = () => {
+  color = (color + 1) % 6;
+  avatar($("#face"), color);
+  beep(330, 500);
+};
+function randomName() {
+  return (
+    ["布丁", "飞天", "芝士", "闪电", "奶油", "暴走"][
+      Math.floor(Math.random() * 6)
+    ] +
+    "喵" +
+    Math.floor(10 + 90 * Math.random())
+  );
+}
+input.value = localStorage.nickname || randomName();
+$("#shuffle").onclick = () => {
+  input.value = randomName();
+  beep(510, 820);
+};
+let state: Frame | undefined,
+  ws: WebSocket,
+  joining = false,
+  at = 0,
+  rankKey = "",
+  me: Player | undefined;
+const items = {
+  boost: "加速",
+  shield: "护盾",
+  trap: "黏胶陷阱",
+  ice: "冰冻",
+  "": "使用道具",
+};
+function show(html: string) {
+  $("article").innerHTML = html;
+  dialog.showModal();
+}
+$("#close").onclick = () => dialog.close();
+$("#help").onclick = () =>
+  show(
+    "<h2>怎么玩</h2>自动奔跑，跑得越远，排名越高。<br>空格或点赛道跳跃，空中再按一次二段跳。<br>避开尖刺，跳过屋顶间隙。掉落会自动救回。<p><b>Shift 冲刺</b>　短暂无敌，冷却 5 秒。<br>每攒 5 枚金币，自动获得加速。</p><b>E 使用问号箱里的道具</b><br>⚡ 加速　快速超车<br>❄ 冰冻　减速前方对手，领先时攻击第二名<br>◆ 护盾　抵挡一次攻击或尖刺<br>▼ 陷阱　给身后的对手留下黏胶<p>点击昵称左侧的猫咪可以换色。<br>联机比赛持续进行，打开说明时也会继续跑。</p>",
+  );
+$("#invite").onclick = () => {
+  const url = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
+    ? state?.lan
+    : location.origin;
+  if (!url) {
+    show("等待主机连接…");
+    return;
+  }
+  show(
+    '<h2>邀请好友</h2>连接同一局域网，扫码或打开下方网址<canvas></canvas><input readonly aria-label="联机网址">',
+  );
+  const link = $<HTMLInputElement>("article input");
+  link.value = url;
+  link.onclick = () => link.select();
+  void QRCode.toCanvas($<HTMLCanvasElement>("article canvas"), url, {
+    width: 204,
+  });
+};
+function send(type: string) {
+  if (ws.readyState === 1)
+    ws.send(JSON.stringify({ type, name: input.value, color }));
+}
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  if (start.disabled) return;
+  input.value = input.value.trim() || randomName();
+  input.blur();
+  localStorage.nickname = input.value;
+  localStorage.skin = color;
+  joining = true;
+  send("join");
+  beep(240, 900, 0.28);
+};
+$("#exit").onclick = () => {
+  joining = false;
+  send("leave");
+};
+function update(frame: Frame) {
+  const prev = me;
+  state = frame;
+  at = performance.now();
+  me = frame.players.find((p) => p.id === frame.id);
+  $("main").hidden = !!me;
+  $("#exit").hidden = $("#hud").hidden = !me;
+  document.body.classList.toggle("playing", !!me);
+  $("#status").classList.add("ok");
+  $("#status span").textContent =
+    frame.players.filter((p) => !p.bot).length + " 人在跑";
+  start.disabled = false;
+  const key =
+    frame.players.map((p) => p.id + p.name + p.color).join(",") + frame.id;
+  if (key !== rankKey) {
+    rankKey = key;
+    board.replaceChildren();
+    frame.players.forEach((p, i) => {
+      const row = document.createElement("div");
+      row.className = "row" + (me === p ? " me" : "");
+      row.innerHTML =
+        "<em>" +
+        (i + 1) +
+        '</em><canvas width="80" height="66"></canvas><span></span><small>' +
+        (p.bot ? "AI" : me === p ? "我" : "") +
+        "</small><b></b>";
+      avatar(row.querySelector("canvas")!, p.color);
+      row.querySelector("span")!.textContent = p.name;
+      board.append(row);
+    });
+  }
+  frame.players.forEach(
+    (p, i) =>
+      (board.children[i].querySelector("b")!.textContent =
+        Math.max(0, Math.floor(p.x / 10)) + "m"),
+  );
+  $("#msg").textContent = me?.msg || "";
+  if (me) {
+    if (prev && me.coins > prev.coins) beep(810, 1450);
+    if (prev && me.slow > prev.slow) beep(215, 70, 0.25);
+    if (me.item && me.item !== prev?.item) beep(550, 1280, 0.2);
+    $("strong").textContent = Math.max(0, Math.floor(me.x / 10)) + " m";
+    const level = stage(me.x);
+    $("#zone").textContent = "第 " + (level + 1) + " 关 · " + zones[level % 3];
+    $("#hud span").textContent =
+      "第 " +
+      (frame.players.indexOf(me) + 1) +
+      " 名　● " +
+      me.coins +
+      "　" +
+      (me.shield
+        ? "护盾 " + Math.ceil(me.shield) + "s"
+        : me.slow
+          ? "减速"
+          : me.boost
+            ? "加速"
+            : "");
+    $("[data-act=dash] span").textContent = me.cooldown
+      ? "冷却 " + Math.ceil(me.cooldown) + "s"
+      : "冲刺";
+    $("[data-act=use] span").textContent = items[me.item];
+  } else {
+    $("[data-act=dash] span").textContent = "冲刺";
+    $("[data-act=use] span").textContent = items[""];
+  }
+}
+function connect() {
+  ws = new WebSocket("ws://" + location.host);
+  ws.onopen = () => {
+    if (joining) send("join");
+  };
+  ws.onmessage = (e) => update(JSON.parse(e.data));
+  ws.onclose = () => {
+    start.disabled = true;
+    $("#status").classList.remove("ok");
+    $("#status span").textContent = "重连中";
+    setTimeout(connect, 950);
+  };
+}
+connect();
+function action(type: string) {
+  if (!me || dialog.open) return;
+  send(type);
+  if (type === "jump" && me.jumps < 2) beep(300 + me.jumps * 150, 850);
+  if (type === "dash" && !me.cooldown) beep(120, 960, 0.2);
+  if (type === "use" && me.item) beep(800, 300);
+}
+window.onkeydown = (e) => {
+  if (e.repeat || dialog.open || !me) return;
+  const type = (
+    {
+      Space: "jump",
+      ShiftLeft: "dash",
+      ShiftRight: "dash",
+      KeyE: "use",
+      ArrowUp: "jump",
+    } as Record<string, string>
+  )[e.code];
+  if (type) {
+    e.preventDefault();
+    action(type);
+  }
+};
+canvas.onpointerdown = () => action("jump");
+document.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((el) => {
+  el.onpointerdown = (e) => {
+    e.preventDefault();
+    action(el.dataset.act!);
+  };
+  el.onclick = (e) => {
+    if (!e.detail) action(el.dataset.act!);
+  };
+});
+const names = document.createElement("div");
+names.id = "names";
+canvas.after(names);
+const zones = ["落日天台", "月光街区", "极光之城"];
+function stage(x: number) {
+  return Math.max(0, Math.floor(x / 5000));
+}
+function render(now: number) {
+  const t = now / 1000,
+    dt = Math.max(0, Math.min(0.075, (now - at) / 1000));
+  const ratio = innerWidth / innerHeight;
+  const w = Math.round(
+      me
+        ? Math.min(930, Math.max(340, ratio * 355))
+        : Math.min(970, Math.max(205, ratio * 344)),
+    ),
+    h = Math.round(w / ratio);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const base = Math.round(h * (me ? 0.72 : 0.8)),
+    cam = me ? (me.x + me.speed * dt) * 0.5 - w * 0.28 : 0;
+  sky(c, w, h, cam, t);
+  let visible = 0;
+  if (!me || !state) {
+    const cut = Math.round(w * 0.76);
+    roof(c, -5, base, cut + 5, h);
+    roof(c, cut + Math.round(w * 0.078), base - 13, w, h);
+    const s = Math.max(1, Math.round(Math.min(w / 220, h / 158)));
+    cat(c, w * 0.18, base, 1, s, Math.round(t * 8) % 2);
+    cat(c, w * 0.36, base, color, s, Math.round(t * 9) % 2);
+    cat(c, w * 0.57, base - 10 - Math.abs(Math.sin(t * 2)) * 19, 2, s, 1);
+    for (let i = 0; i < 3; i++)
+      prop(c, w * 0.64 + i * w * 0.051, base - 11 - i * 9, "coin", t);
+    prop(c, w * 0.91, base - 28, "box", t);
+  } else {
+    const level = stage(me.x);
+    if (level % 3) {
+      c.fillStyle = level % 3 === 1 ? "#0a146b99" : "#006a7e88";
+      c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 55; i++) {
+        const x = (((i * 53 - cam * 0.34 - t * 12) % w) + w) % w;
+        const y = (i * 137 + t * 28) % h;
+        c.fillStyle = "#e3fff9aa";
+        c.fillRect(x, y, 1, level % 3 === 1 ? 3 : 1);
+      }
+    }
+    for (const p of state.platforms)
+      roof(c, p.x / 2 - cam, base - p.y / 2, p.w / 2 + 1, h);
+    for (const o of state.objects)
+      prop(c, o.x / 2 - cam, base - o.y / 2, o.type, t);
+    const labels: { x: number; y: number }[] = [];
+    for (const p of [...state.players.filter((p) => p !== me), me]) {
+      const x = (p.x + p.speed * dt) / 2 - cam,
+        y = base - (p.y + p.vy * dt) / 2;
+      if (x < 0 || x > w) continue;
+      if (p.boost || p.dash) {
+        c.fillStyle = "#fff198";
+        for (let i = 0; i < 4; i++)
+          c.fillRect(x - 16 - i * 4, y - i * 4 - 2, 12, 1);
+      }
+      if (p.shield || p.slow || p.dash) {
+        c.beginPath();
+        c.arc(x, y - 10, 17, 0, Math.PI * 2);
+        c.fillStyle = p.slow ? "#5adfff88" : "#fff7a460";
+        c.fill();
+        c.strokeStyle = p.slow ? "cyan" : "#fff498";
+        c.stroke();
+      }
+      cat(c, x, y, p.color, 1, p.vy ? 1 : Math.floor(t * 10) % 2);
+      const lx = Math.max(36, Math.min(innerWidth - 36, (x * innerWidth) / w));
+      let ly = Math.round(((y - 23) * innerHeight) / h) - 21;
+      while (
+        labels.some((l) => Math.abs(l.x - lx) < 78 && Math.abs(l.y - ly) < 21)
+      )
+        ly -= 22;
+      labels.push({ x: lx, y: ly });
+      const tag =
+        (names.children[visible++] as HTMLElement) ??
+        names.appendChild(document.createElement("span"));
+      const label = p === me ? "▼ 我" : p.name;
+      if (tag.textContent !== label) tag.textContent = label;
+      tag.style.color = p === me ? "#ffdf57" : colors[p.color];
+      tag.style.transform =
+        "translate(" + Math.round(lx) + "px," + ly + "px) translateX(-50%)";
+    }
+  }
+  while (names.children.length > visible) names.lastElementChild!.remove();
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);

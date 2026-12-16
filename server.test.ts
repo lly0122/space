@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Race } from "./server.ts";
+
+test("同场加入、独立拾取、动作广播与退出重置", () => {
+  const race = new Race(() => 0);
+  const a = race.join("甲", 1);
+  const b = race.join("乙", 2);
+  assert.deepEqual(race.snapshot(a).platforms, race.snapshot(b).platforms);
+  const coin = race.objects[0]!;
+  a.x = coin.x;
+  race.tick();
+  assert.equal(a.coins, 1);
+  assert(!race.snapshot(a).objects.includes(coin));
+  assert(race.snapshot(b).objects.includes(coin));
+  race.action(a, "jump");
+  race.action(a, "jump");
+  race.action(a, "jump");
+  assert.equal(race.snapshot(b).players[0]!.jumps, 2);
+  race.action(a, "dash");
+  race.tick();
+  race.action(a, "dash");
+  assert(a.cooldown < 5 && a.speed > 450);
+  race.leave(a);
+  race.leave(b);
+  assert.equal(race.players.length, 2);
+  assert.equal(race.players[0]!.x, 90);
+});
+
+test("冰冻、护盾、陷阱与加速", () => {
+  const race = new Race(() => 0.5);
+  const a = race.join("甲", 1);
+  const b = race.join("乙", 2);
+  b.x = -40;
+  race.tick();
+  b.internal.safe = a.internal.safe = 0;
+  a.item = "shield";
+  race.action(a, "use");
+  b.item = "ice";
+  race.action(b, "use");
+  assert.equal(a.shield, 0);
+  assert.equal(a.slow, 0);
+  a.internal.safe = 0;
+  b.item = "ice";
+  race.action(b, "use");
+  assert(a.slow > 0);
+  a.item = "boost";
+  race.action(a, "use");
+  assert(a.boost > 0 && !a.slow);
+  a.item = "trap";
+  race.action(a, "use");
+  b.x = a.x - 25;
+  race.tick();
+  assert(b.slow > 0);
+  assert(!race.snapshot(b).objects.some((o) => o.type === "trap"));
+});
+
+test("落坑救援及长时间赛道回收", () => {
+  const race = new Race(() => 0.5);
+  const a = race.join("甲", 1);
+  a.y = -230;
+  race.tick();
+  assert.equal(a.speed, 0);
+  assert.equal(a.y, 0);
+  for (let i = 0; i < 18000; i++) race.tick();
+  assert(a.x > 40000);
+  assert(race.platforms.length < 25);
+  assert(race.objects.length < 200);
+  assert(race.players.every((p, i) => !i || p.x <= race.players[i - 1]!.x));
+});

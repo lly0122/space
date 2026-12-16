@@ -1,0 +1,28 @@
+{
+  "name": "cat-dash",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "yarn@1.22.22",
+  "scripts": {
+    "start": "node server.ts",
+    "build": "tsc && eslint . && vite build",
+    "test": "node --test server.test.ts"
+  },
+  "dependencies": {
+    "ws": "8.18.3"
+  },
+  "devDependencies": {
+    "vite": "^7.3.0",
+    "typescript": "~5.9.3",
+    "@types/node": "^24",
+    "@types/ws": "^8",
+    "eslint": "^9",
+    "typescript-eslint": "^8",
+    "prettier": "^3",
+    "playwright-core": "^1.56",
+    "less": "^4",
+    "qrcode": "^1.5",
+    "@types/qrcode": "^1.5"
+  }
+}

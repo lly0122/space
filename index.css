@@ -1,0 +1,46 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #39245f;
+  user-select: none;
+  touch-action: none;
+  color: white;
+  font:
+    bold 16px "Microsoft YaHei",
+    sans-serif;
+}
+button,
+input {
+  font: inherit;
+  border: 0;
+  color: inherit;
+  background: none;
+}
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:active {
+  transform: translateY(3px);
+}
+button:disabled {
+  opacity: 0.65;
+}
+button:hover {
+  filter: brightness(1.13);
+}
+[hidden] {
+  display: none !important;
+}
+svg {
+  vertical-align: middle;
+}
+canvas {
+  image-rendering: pixelated;
+}
+button:focus-visible {
+  outline: 3px solid cyan;
+}

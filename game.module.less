@@ -1,0 +1,505 @@
+@import "./theme.less";
+.game {
+  isolation: isolate;
+}
+:global {
+  #scene {
+    width: 100%;
+    height: 100%;
+    position: fixed;
+    inset: 0;
+  }
+  header,
+  footer,
+  main,
+  aside,
+  #hud,
+  #msg {
+    position: fixed;
+  }
+  header,
+  footer,
+  .field,
+  #status,
+  .heading,
+  .row,
+  header button,
+  #start,
+  #skin,
+  .en {
+    display: flex;
+    align-items: center;
+  }
+  header {
+    left: 2.4%;
+    right: 2.4%;
+    top: 3.5%;
+    gap: 12px;
+  }
+  .gap {
+    flex: 1;
+  }
+  .panel() {
+    background: rgba(31, 23, 64, 0.89);
+    border: 2px solid @ink;
+    box-shadow:
+      inset 0 2px #ffffff30,
+      0 3px @ink;
+    border-radius: 10px;
+  }
+  header button,
+  #status {
+    .panel();
+    height: 42px;
+    min-width: 42px;
+    justify-content: center;
+    gap: 9px;
+    font-size: 15px;
+  }
+  #status,
+  #invite,
+  #exit {
+    padding: 0 15px;
+  }
+  #status i {
+    width: 9px;
+    height: 9px;
+    background: #ff8663;
+    box-shadow: 0 0 8px currentColor;
+    border-radius: 50%;
+  }
+  #status.ok i {
+    background: #54fcb1;
+    color: #54fcb1;
+  }
+  #help {
+    font: 900 24px Arial;
+  }
+  main {
+    top: 38%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+  }
+  .brand {
+    transform: rotate(-4deg) skewX(-10deg);
+    margin-bottom: clamp(22px, 5vh, 52px);
+    font-size: min(9.5vw, 14vh);
+  }
+  .en {
+    justify-content: center;
+    gap: 14px;
+    font: 1000 italic 0.25em Arial;
+    letter-spacing: 0.1em;
+    text-shadow:
+      2px 3px @ink,
+      -2px 0 @ink,
+      0 -2px @ink;
+    color: @paper;
+  }
+  .en b {
+    background: repeating-conic-gradient(@paper 0 25%, @ink 0 50%) 0 0/50% 100%;
+    width: 1.6em;
+    height: 0.8em;
+    box-shadow: 0 0 0 2px @ink;
+  }
+  h1 {
+    font-size: 1em;
+    margin: 0;
+    white-space: nowrap;
+    letter-spacing: 0.015em;
+    line-height: 1.18;
+    color: @paper;
+    -webkit-text-stroke: 0.035em currentColor;
+    filter: drop-shadow(0 0.06em @ink) drop-shadow(0 0.035em #a94678);
+  }
+  h1 span {
+    text-shadow:
+      0.045em 0.04em @ink,
+      -0.045em 0.04em @ink,
+      0.045em -0.04em @ink,
+      -0.045em -0.04em @ink,
+      0 0.08em @ink;
+  }
+  h1 span + span {
+    color: @gold;
+  }
+  form {
+    width: min(336px, 80vw);
+    margin: auto;
+  }
+  .field,
+  #start {
+    background: @paper;
+    border: 4px solid @ink;
+    border-radius: 13px;
+    color: @ink;
+    box-shadow: 0 4px @ink;
+    height: 54px;
+  }
+  input {
+    width: 0;
+    flex: 1;
+    font-size: 18px;
+    text-align: center;
+    user-select: text;
+  }
+  #face {
+    width: 40px;
+  }
+  #skin {
+    gap: 3px;
+    padding-left: 10px;
+  }
+  #shuffle {
+    padding: 10px;
+  }
+  #start {
+    width: 100%;
+    justify-content: center;
+    gap: 14px;
+    margin-top: 16px;
+    height: 68px;
+    font-size: 26px;
+    font-weight: 1000;
+    letter-spacing: 3px;
+    background: @gold;
+    box-shadow:
+      inset 0 4px #ffed92,
+      inset 0 -6px #f68a31,
+      0 5px @ink;
+  }
+  #start:after {
+    content: "";
+    border: 10px solid transparent;
+    border-right: none;
+    border-left: 15px solid @ink;
+  }
+  aside {
+    .panel();
+    top: calc(3.5% + 62px);
+    right: 2.4%;
+    width: clamp(202px, 17vw, 270px);
+    padding: 5px 13px 10px;
+  }
+  .heading {
+    gap: 9px;
+    height: 42px;
+    color: @gold;
+    border-bottom: 1px solid #ffffff36;
+    margin-bottom: 4px;
+  }
+  section {
+    max-height: 32vh;
+    overflow: auto;
+    touch-action: pan-y;
+  }
+  .row {
+    gap: 7px;
+    height: 37px;
+    font-size: 14px;
+  }
+  .row em {
+    width: 16px;
+    font-weight: 900;
+    color: @gold;
+  }
+  .row canvas {
+    width: 26px;
+  }
+  .row span {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .row small {
+    font: 11px Arial;
+    color: #ccc0ed;
+  }
+  .row b {
+    font-family: Arial;
+  }
+  .me {
+    color: @gold;
+  }
+  footer {
+    bottom: 3.7%;
+    left: 50%;
+    transform: translateX(-50%);
+    gap: 26px;
+    white-space: nowrap;
+    .panel();
+    padding: 12px 20px;
+  }
+  footer button {
+    font-size: 15px;
+  }
+  kbd {
+    border: 1px solid #c4b6de;
+    border-bottom: 3px solid #a394ba;
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 5px;
+    background: #fff8ef;
+    color: @ink;
+    font: bold 14px Arial;
+    margin-right: 6px;
+  }
+  #hud {
+    top: calc(3.5% + 60px);
+    left: 2.4%;
+    text-shadow: 2px 2px @ink;
+  }
+  strong {
+    font: italic 900 32px Arial;
+    display: block;
+  }
+  #hud span {
+    color: @gold;
+  }
+  #msg {
+    top: 31%;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 23px;
+    text-shadow:
+      2px 2px @ink,
+      -1px -1px @ink;
+  }
+  dialog {
+    .panel();
+    padding: 24px;
+    max-width: 92%;
+    background: #302453;
+    color: white;
+    line-height: 1.8;
+    touch-action: pan-y;
+  }
+  dialog::backdrop {
+    background: #1b133b99;
+  }
+  dialog h2 {
+    margin: 0 0 15px;
+    color: @gold;
+  }
+  #close {
+    float: right;
+    font-size: 23px;
+  }
+  article canvas {
+    display: block;
+    margin: 12px auto;
+  }
+  article b {
+    color: @gold;
+  }
+  article input {
+    width: 100%;
+    color: white;
+    background: #20183b;
+    padding: 8px;
+  }
+  @media (max-width: 960px) {
+    aside {
+      width: 178px;
+      padding: 3px 8px;
+    }
+    .row {
+      font-size: 12px;
+      gap: 4px;
+      height: 28px;
+    }
+    .heading {
+      font-size: 14px;
+      height: 32px;
+    }
+    .brand {
+      font-size: 9vw;
+    }
+  }
+  @media (max-width: 740px), (max-height: 540px) {
+    header {
+      gap: 6px;
+      top: 12px;
+    }
+    header button,
+    #status {
+      height: 34px;
+      min-width: 34px;
+      font-size: 12px;
+    }
+    #status,
+    #invite,
+    #exit {
+      padding: 0 8px;
+    }
+    #full {
+      display: none;
+    }
+    aside {
+      top: 58px;
+      width: 156px;
+    }
+    .row canvas {
+      width: 20px;
+    }
+    .row {
+      height: 23px;
+    }
+    .heading {
+      height: 25px;
+      font-size: 12px;
+    }
+    .heading svg {
+      width: 16px;
+    }
+    section {
+      max-height: 12vh;
+    }
+    main {
+      top: 43%;
+    }
+    .brand {
+      font-size: min(17vw, 12vh);
+      margin-bottom: 22px;
+    }
+    form {
+      width: min(280px, 77vw);
+    }
+    .field {
+      height: 45px;
+    }
+    #start {
+      height: 54px;
+      font-size: 21px;
+      margin-top: 10px;
+    }
+    footer {
+      gap: 6px;
+      padding: 6px;
+    }
+    footer button {
+      font-size: 12px;
+    }
+    kbd {
+      display: none;
+    }
+    .playing footer {
+      width: 96%;
+      justify-content: space-between;
+      border: none;
+      background: none;
+      box-shadow: none;
+    }
+    .playing footer button {
+      .panel();
+      padding: 14px 12px;
+      font-size: 14px;
+    }
+    .playing footer button:first-child {
+      order: 3;
+      background: #ffce48;
+      color: @ink;
+      margin-left: auto;
+    }
+    #hud {
+      top: 62px;
+      font-size: 13px;
+    }
+    strong {
+      font-size: 24px;
+    }
+    #msg {
+      font-size: 17px;
+    }
+  }
+  @media (max-height: 650px) and (orientation: landscape) {
+    main {
+      top: 37%;
+    }
+    .brand {
+      font-size: 12vh;
+      margin-bottom: 14px;
+    }
+    .field,
+    #start {
+      height: 40px;
+      font-size: 16px;
+    }
+    form {
+      width: 230px;
+    }
+    footer {
+      bottom: 2%;
+      padding: 4px;
+    }
+    aside {
+      width: 150px;
+    }
+    .playing footer button {
+      padding: 8px;
+    }
+  }
+  @media (max-width: 740px) and (orientation: landscape) {
+    main {
+      left: 43%;
+    }
+  }
+  @media (max-height: 720px) and (orientation: portrait) {
+    main {
+      top: 46%;
+    }
+    .brand {
+      font-size: 14vw;
+    }
+    section {
+      max-height: 10vh;
+    }
+  }
+}
+
+:global {
+  #names {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+  #names span {
+    position: absolute;
+    top: 0;
+    left: 0;
+    background: #211835ea;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 13px;
+    line-height: 20px;
+    max-width: 84px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  #zone {
+    margin-bottom: 4px;
+  }
+  @media (max-width: 370px) {
+    .playing #invite {
+      font-size: 0;
+      gap: 0;
+    }
+    .playing footer button {
+      padding: 11px 8px;
+    }
+  }
+  @media (max-height: 460px) and (orientation: landscape) {
+    .playing section {
+      max-height: 72px;
+    }
+    .playing #hud {
+      font-size: 11px;
+    }
+    .playing strong {
+      font-size: 18px;
+    }
+  }
+}
