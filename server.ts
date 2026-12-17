@@ -750,7 +750,17 @@ if (import.meta.main) {
   const sockets = new WebSocketServer({ server, maxPayload: 1024 });
   const clients = new Map<Socket, Runner | undefined>();
   const alive = new Set<Socket>();
+  const instantActions = new Set([
+    "jump",
+    "dive",
+    "dash",
+    "use",
+    "catchGift",
+    "sendGift",
+    "cycleGift",
+  ]);
   sockets.on("connection", (ws, req) => {
+    req.socket?.setNoDelay?.(true);
     if (
       req.headers.origin &&
       req.headers.origin !== "http://" + req.headers.host
@@ -781,8 +791,16 @@ if (import.meta.main) {
         } else if (p && type === "leave") {
           race.leave(p);
           clients.set(ws, undefined);
-        } else if (p) race.action(p, type, target);
-        else race.party.audience(ws, type, race);
+        } else if (p) {
+          race.action(p, type, target);
+          if (
+            instantActions.has(type) &&
+            ws.readyState === WebSocket.OPEN &&
+            ws.bufferedAmount < 16000
+          ) {
+            ws.send(JSON.stringify({ ...race.snapshot(p, ws), lan }));
+          }
+        } else race.party.audience(ws, type, race);
       } catch {
         ws.close(1007);
       }

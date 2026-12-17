@@ -13,8 +13,23 @@ const result = document.querySelector<HTMLElement>("#finish")!;
 const goal = document.querySelector<HTMLElement>("#goal")!;
 const combo = document.querySelector<HTMLElement>("#combo")!;
 type Kind = Frame["party"]["kind"];
-const best = (mode: number, kind?: Kind) =>
-  Number(localStorage.getItem("best-" + (kind ? kind + "-" : "") + mode)) || 0;
+const bestCache = new Map<string, number>();
+const best = (mode: number, kind?: Kind) => {
+  const key = "best-" + (kind ? kind + "-" : "") + mode;
+  let v = bestCache.get(key);
+  if (v === undefined) {
+    v = Number(localStorage.getItem(key)) || 0;
+    bestCache.set(key, v);
+  }
+  return v;
+};
+let lastTitle = "",
+  lastTimer = "",
+  lastGoal = "",
+  lastCombo = "",
+  lastBar = "",
+  lastUrgent = false,
+  lastResultHidden = true;
 export function records() {
   const rows: (number | string)[][] = (Object.keys(themes) as Kind[]).map(
     (kind) => [themes[kind].name, ...modes.map((_, i) => best(i, kind) || "—")],
@@ -50,25 +65,49 @@ export function updateCup(
   drawMap(players, player, watching, frame.party.carrier);
   const mode = (round - 1) % 3,
     seconds = Math.ceil(remaining);
-  title.textContent = "第 " + round + " 轮 · " + modes[mode];
-  timer.textContent = seconds + "s";
-  bar.style.transform = "scaleX(" + remaining / 30 + ")";
-  cup.classList.toggle("urgent", seconds <= 5);
+  const titleText = "第 " + round + " 轮 · " + modes[mode];
+  if (titleText !== lastTitle) {
+    lastTitle = titleText;
+    title.textContent = titleText;
+  }
+  const timerText = seconds + "s";
+  if (timerText !== lastTimer) {
+    lastTimer = timerText;
+    timer.textContent = timerText;
+  }
+  const barTransform = "scaleX(" + remaining / 30 + ")";
+  if (barTransform !== lastBar) {
+    lastBar = barTransform;
+    bar.style.transform = barTransform;
+  }
+  const isUrgent = seconds <= 5;
+  if (isUrgent !== lastUrgent) {
+    lastUrgent = isUrgent;
+    cup.classList.toggle("urgent", isUrgent);
+  }
   const gap = Math.max(...players.map((p) => p.score)) - player.score;
   const target = gap ? "距榜首 " + gap + " 分" : "积分榜首";
   const record = best(mode, frame.party.kind);
-  goal.textContent = watching
+  const goalText = watching
     ? "观战 · " + player.name
     : remaining > 26
       ? tips[mode]
       : target + "　" + (record ? "纪录 " + record : tips[mode]);
-  combo.textContent =
+  if (goalText !== lastGoal) {
+    lastGoal = goalText;
+    goal.textContent = goalText;
+  }
+  const comboText =
     "★ " +
     player.stars +
     "　♛ " +
     player.wins +
     "　" +
     (player.combo ? "精准 ×" + player.combo : "");
+  if (comboText !== lastCombo) {
+    lastCombo = comboText;
+    combo.textContent = comboText;
+  }
   if (previous && seconds <= 3 && seconds !== Math.ceil(previous.remaining))
     beep(450, 450, 0.09);
   if (previous && previous.round !== round && winners.length) {
@@ -78,15 +117,18 @@ export function updateCup(
       const last = (round + 1) % 3;
       const kind = previous.party.kind;
       if (player.fullRound && player.prevScore > best(last, kind)) {
-        localStorage.setItem(
-          "best-" + kind + "-" + last,
-          String(player.prevScore),
-        );
+        const key = "best-" + kind + "-" + last;
+        bestCache.set(key, player.prevScore);
+        localStorage.setItem(key, String(player.prevScore));
         text += "　新纪录！";
       }
     }
     result.textContent = text;
     beep(440, 1320, 0.48);
   }
-  result.hidden = remaining < 26 || !winners.length || !result.textContent;
+  const hideResult = remaining < 26 || !winners.length || !result.textContent;
+  if (hideResult !== lastResultHidden) {
+    lastResultHidden = hideResult;
+    result.hidden = hideResult;
+  }
 }

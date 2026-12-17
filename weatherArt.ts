@@ -276,19 +276,23 @@ function blizzard(
   c.globalAlpha = strength * 0.17;
   cloudShelf(c, w, h * 0.55, h * 0.22, -t * 13 - cam * 0.1, mid, shade);
   c.globalAlpha = strength * 0.76;
-  for (let i = 0; i < (reduceMotion.matches ? 27 : 72); i++) {
-    const { x, y, depth } = particles[i];
-    const rx = wrap(
-      x * w - t * (18 + depth * 58) - cam * 0.13 + Math.sin(t * 1.6 + i) * 14,
-      w,
-    );
-    const ry = wrap(y * h + t * (13 + depth * 25), h * 0.76);
-    c.fillStyle = depth > 0.4 ? light : mid;
-    if (depth < 0.81) {
-      rect(c, rx, ry, depth > 0.4 ? 2 : 1, depth > 0.4 ? 2 : 1);
-    } else {
-      rect(c, rx - 2, ry, 5, 1);
-      rect(c, rx, ry - 2, 1, 5);
+  const count = reduceMotion.matches ? 27 : 72;
+  for (const wantLight of [false, true]) {
+    c.fillStyle = wantLight ? light : mid;
+    for (let i = 0; i < count; i++) {
+      const { x, y, depth } = particles[i];
+      if ((depth > 0.4) !== wantLight) continue;
+      const rx = wrap(
+        x * w - t * (18 + depth * 58) - cam * 0.13 + Math.sin(t * 1.6 + i) * 14,
+        w,
+      );
+      const ry = wrap(y * h + t * (13 + depth * 25), h * 0.76);
+      if (depth < 0.81) {
+        rect(c, rx, ry, wantLight ? 2 : 1, wantLight ? 2 : 1);
+      } else {
+        rect(c, rx - 2, ry, 5, 1);
+        rect(c, rx, ry - 2, 1, 5);
+      }
     }
   }
 }

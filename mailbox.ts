@@ -19,11 +19,30 @@ const gifts = {
   spring: ["暴走发条", "强制加速＋高跳"],
 } satisfies Record<Prank, string[]>;
 const dive = document.querySelector<HTMLButtonElement>("[data-act=dive]")!;
+const diveSpan = dive.querySelector("span")!;
 const loadout = document.querySelector<HTMLElement>("#loadout")!;
 const post = document.querySelector<HTMLButtonElement>("[data-act=sendGift]")!;
+const postTitle = post.querySelector("b")!;
+const postSmall = post.querySelector("small")!;
 const rival = document.querySelector<HTMLButtonElement>("#rival")!;
 const alert = document.querySelector<HTMLElement>("#mail")!;
+const alertTitle = alert.querySelector("b")!;
+const alertSpan = alert.querySelector("span")!;
 const progress = document.querySelector<HTMLElement>("#meter i")!;
+let isTouchCached: boolean | undefined;
+function touchMode() {
+  return (isTouchCached ??= document.body.classList.contains("touch"));
+}
+let lastRivalText = "",
+  lastRivalPressed = "",
+  lastUnpack = false,
+  lastPostMode = "",
+  lastPostTitle = "",
+  lastPostSmall = "",
+  lastHasMail = false,
+  lastAlertReturned = false,
+  lastAlertTitle = "",
+  lastAlertSpan = "";
 let target = "";
 export let selection: Prank =
   pranks.find((k) => k === localStorage.prank) ?? "ink";
@@ -82,7 +101,12 @@ export function updateMail(
   prev: Player | undefined,
   watching: boolean,
 ) {
-  alert.hidden = !p?.incoming;
+  const hasMail = !!p?.incoming;
+  if (hasMail !== lastHasMail) {
+    lastHasMail = hasMail;
+    alert.hidden = !hasMail;
+    document.body.classList.toggle("has-mail", hasMail);
+  }
   if (!p) {
     target = "";
     return;
@@ -93,34 +117,53 @@ export function updateMail(
     frame.players[Math.max(0, frame.players.indexOf(p) - 1)];
   const recipient = other === p ? frame.players[1] : other;
   target = recipient.id;
-  rival.textContent =
-    (document.body.classList.contains("touch") ? "" : "Q · ") +
+  const rivalText =
+    (touchMode() ? "" : "Q · ") +
     (pinned ? "锁定 " : "自动 ") +
     recipient.name +
     " ⇄";
-  rival.setAttribute("aria-pressed", String(!!pinned));
+  if (rivalText !== lastRivalText) {
+    lastRivalText = rivalText;
+    rival.textContent = rivalText;
+  }
+  const rivalPressed = String(!!pinned);
+  if (rivalPressed !== lastRivalPressed) {
+    lastRivalPressed = rivalPressed;
+    rival.setAttribute("aria-pressed", rivalPressed);
+  }
   const box = p.incoming;
   const urgent = !!box && !box.returned && box.remaining <= returnWindow;
   const unpack = canUnpack(p, frame.platforms);
-  dive.classList.toggle("unpack", unpack);
-  dive.querySelector("span")!.textContent = unpack ? "拆包" : "急坠";
+  if (unpack !== lastUnpack) {
+    lastUnpack = unpack;
+    dive.classList.toggle("unpack", unpack);
+    diveSpan.textContent = unpack ? "拆包" : "急坠";
+  }
   const time = box ? Math.ceil(box.remaining * 10) / 10 : 0;
   paint(post, box?.kind ?? p.prank);
   const blocked = recipient.immunity > 0 || !!recipient.incoming;
   const ready = p.giftCooldown <= 0 && frame.remaining > 2 && !blocked;
-  post.dataset.mode = box
+  const mode = box
     ? urgent
       ? "return"
       : "catch"
     : ready
       ? "ready"
       : "charging";
-  post.querySelector("b")!.textContent = box
+  if (mode !== lastPostMode) {
+    lastPostMode = mode;
+    post.dataset.mode = mode;
+  }
+  const nextPostTitle = box
     ? urgent
       ? "退回！"
       : "减半签收"
     : gifts[p.prank][0];
-  post.querySelector("small")!.textContent = box
+  if (nextPostTitle !== lastPostTitle) {
+    lastPostTitle = nextPostTitle;
+    postTitle.textContent = nextPostTitle;
+  }
+  const nextPostSmall = box
     ? time.toFixed(1) + "s"
     : frame.remaining <= 2
       ? "封箱中"
@@ -133,6 +176,10 @@ export function updateMail(
             : recipient.shield
               ? "对方有护盾"
               : "→ " + recipient.name;
+  if (nextPostSmall !== lastPostSmall) {
+    lastPostSmall = nextPostSmall;
+    postSmall.textContent = nextPostSmall;
+  }
   if (!watching && p.prank !== selection) {
     equip(p.prank);
     localStorage.prank = p.prank;
@@ -147,20 +194,32 @@ export function updateMail(
   if (!box) return;
   const sender = frame.players.find((q) => q.id === box.from);
 
-  alert.dataset.mode = post.dataset.mode;
-  alert.classList.toggle("returned", box.returned);
+  if (alert.dataset.mode !== mode) alert.dataset.mode = mode;
+  if (box.returned !== lastAlertReturned) {
+    lastAlertReturned = box.returned;
+    alert.classList.toggle("returned", box.returned);
+  }
   paint(alert, box.kind);
-  alert.querySelector("b")!.textContent =
+  const nextAlertTitle =
     (sender?.name ?? "对手") +
     (box.returned ? " 退回 " : " 寄来 ") +
     gifts[box.kind][0];
-  const key = document.body.classList.contains("touch") ? "点快递" : "按 F";
-  alert.querySelector("span")!.textContent = watching
+  if (nextAlertTitle !== lastAlertTitle) {
+    lastAlertTitle = nextAlertTitle;
+    alertTitle.textContent = nextAlertTitle;
+  }
+  const key = touchMode() ? "点快递" : "按 F";
+  const nextAlertSpan = watching
     ? p.name + " 收件中"
     : urgent
       ? key + (unpack ? "退回 · ↓ 拆包" : "退回 · 跳起可拆")
       : box.returned
         ? key + " 减半，不能再退"
         : key + " 减半 · 等金色退回";
-  progress.style.left = (1 - box.remaining / flightSeconds) * 100 + "%";
+  if (nextAlertSpan !== lastAlertSpan) {
+    lastAlertSpan = nextAlertSpan;
+    alertSpan.textContent = nextAlertSpan;
+  }
+  progress.style.transform =
+    "translateX(" + (1 - box.remaining / flightSeconds) * 100 + "%)";
 }

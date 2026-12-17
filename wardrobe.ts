@@ -117,27 +117,53 @@ const palette: Record<string, string> = {
   r: "#fd426c",
   c: "#67ffff",
 };
-const unlocked = (i: number) =>
-  i === 0 || localStorage.getItem("night-hat-" + i) === "1";
+const unlockedCache: (boolean | undefined)[] = [];
+const unlocked = (i: number) => {
+  if (i === 0) return true;
+  let v = unlockedCache[i];
+  if (v === undefined) {
+    v = localStorage.getItem("night-hat-" + i) === "1";
+    unlockedCache[i] = v;
+  }
+  return v;
+};
 export function worn() {
   const i = Number(localStorage.nightOutfit);
   return Number.isInteger(i) && hats[i] && unlocked(i) ? i : 0;
 }
+const hatSprites: (HTMLCanvasElement | undefined)[] = [];
 export function adorn(c: C, x: number, y: number, s: number, i: number) {
   const hat = hats[i];
   if (!hat || i === 0) return;
-  const start = i === 5 ? -14 : -17 - hat.pixels.length;
-  for (const [row, line] of hat.pixels.entries()) {
-    for (const [col, p] of [...line].entries()) {
-      if (p === ".") continue;
-      c.fillStyle = palette[p];
-      c.fillRect(
-        Math.round(x) + (col + 2 - Math.floor(line.length / 2)) * s,
-        Math.round(y) + (start + row) * s,
-        s,
-        s,
-      );
+  let sprite = hatSprites[i];
+  if (!sprite) {
+    sprite = document.createElement("canvas");
+    sprite.width = 16;
+    sprite.height = 10;
+    const sc = sprite.getContext("2d")!;
+    sc.imageSmoothingEnabled = false;
+    for (let row = 0; row < hat.pixels.length; row++) {
+      const line = hat.pixels[row];
+      const ox = 2 - Math.floor(line.length / 2) + 6;
+      for (let col = 0; col < line.length; col++) {
+        const p = line[col];
+        if (p === ".") continue;
+        sc.fillStyle = palette[p];
+        sc.fillRect(ox + col, row, 1, 1);
+      }
     }
+    hatSprites[i] = sprite;
+  }
+  const start = i === 5 ? -14 : -17 - hat.pixels.length;
+  const dx = Math.round(x) - 6 * s;
+  const dy = Math.round(y) + start * s;
+  if (s === 1) {
+    c.drawImage(sprite, dx, dy);
+  } else {
+    const prev = c.imageSmoothingEnabled;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(sprite, dx, dy, sprite.width * s, sprite.height * s);
+    c.imageSmoothingEnabled = prev;
   }
 }
 export function collectStamps(frame: Snapshot, p: Player, previous?: Snapshot) {
@@ -161,6 +187,7 @@ export function collectStamps(frame: Snapshot, p: Player, previous?: Snapshot) {
   const won: string[] = [];
   conditions.forEach((met, i) => {
     if (met && !unlocked(i)) {
+      unlockedCache[i] = true;
       localStorage.setItem("night-hat-" + i, "1");
       won.push(hats[i].name);
     }

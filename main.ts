@@ -1,4 +1,4 @@
-import { setMusic, syncMusic } from "./soundtrack";
+import { beep, setMusic, setSound, syncMusic } from "./soundtrack";
 import { adorn, worn, wardrobe } from "./wardrobe";
 import { festival } from "./festival";
 import { scenery, runnerSprite } from "./track";
@@ -32,11 +32,49 @@ type Player = Frame["players"][number];
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
 const canvas = $<HTMLCanvasElement>("#scene"),
-  c = canvas.getContext("2d")!,
+  c = canvas.getContext("2d", { alpha: false })!,
   input = $<HTMLInputElement>("input"),
   start = $<HTMLButtonElement>("#start"),
   dialog = $<HTMLDialogElement>("dialog"),
   board = $("section");
+const watchBtn = $<HTMLButtonElement>("#watch"),
+  footerEl = $("footer"),
+  mainEl = $("main"),
+  exitBtn = $<HTMLButtonElement>("#exit"),
+  hudEl = $("#hud"),
+  statusEl = $("#status"),
+  statusSpan = $("#status span"),
+  msgEl = $("#msg"),
+  scoreEl = $("strong"),
+  zoneEl = $("#zone"),
+  hudSpan = $("#hud span"),
+  dashSpan = $("[data-act=dash] span"),
+  useBtn = $<HTMLButtonElement>("[data-act=use]"),
+  useSpan = $("[data-act=use] span");
+let viewW = 0,
+  viewH = 0;
+function syncSize() {
+  const w = canvas.clientWidth,
+    h = canvas.clientHeight;
+  if (!w || !h) return;
+  viewW = w;
+  viewH = h;
+  const ratio = w / h;
+  const cw = Math.round(
+      me
+        ? Math.min(930, Math.max(340, ratio * 355))
+        : Math.min(970, Math.max(205, ratio * 344)),
+    ),
+    ch = Math.round(cw / ratio);
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+    c.imageSmoothingEnabled = false;
+  }
+}
+new ResizeObserver(syncSize).observe(canvas);
+addEventListener("resize", syncSize);
+addEventListener("orientationchange", syncSize);
 const touchDevice =
   matchMedia("(pointer: coarse)").matches ||
   (navigator.maxTouchPoints > 0 && Math.min(innerWidth, innerHeight) <= 600);
@@ -115,24 +153,8 @@ $("#full").onclick = () =>
   document.fullscreenElement
     ? document.exitFullscreen()
     : document.documentElement.requestFullscreen?.();
-let audio: AudioContext | undefined,
-  sound = localStorage.mute !== "1";
-function beep(freq: number, end: number, duration = 0.12) {
-  if (!sound || !window.AudioContext) return;
-  audio ??= new AudioContext();
-  const a = audio,
-    o = a.createOscillator(),
-    g = a.createGain(),
-    t = a.currentTime;
-  o.type = "square";
-  o.frequency.value = freq;
-  o.frequency.exponentialRampToValueAtTime(end, t + duration);
-  g.gain.value = 0.038;
-  g.gain.exponentialRampToValueAtTime(0.001, t + duration);
-  o.connect(g).connect(a.destination);
-  o.start();
-  o.stop(t + duration);
-}
+let sound = localStorage.mute !== "1";
+setSound(sound);
 function volume() {
   $("#sound").innerHTML = icon(sound ? "sound" : "mute");
 }
@@ -141,6 +163,7 @@ $("#sound").onclick = () => {
   sound = !sound;
   localStorage.mute = sound ? "0" : "1";
   volume();
+  setSound(sound);
   setMusic(sound);
   beep(400, 800);
 };
@@ -185,7 +208,43 @@ let state: Frame | undefined,
   at = 0,
   rankKey = "",
   me: Player | undefined;
-const rankRows = new Map<string, HTMLButtonElement>();
+type RankRow = {
+  row: HTMLButtonElement;
+  em: HTMLElement;
+  b: HTMLElement;
+  order: string;
+  rank: string;
+  val: string;
+  holder: boolean;
+  pinned: boolean;
+  receiving: boolean;
+};
+const rankRows = new Map<string, RankRow>();
+let lastWatchHidden = watchBtn.hidden,
+  lastFooterHidden = footerEl.hidden,
+  lastWatchingClass = false,
+  lastPlayingClass = false,
+  lastStatusOk = false,
+  lastStatusText = "",
+  lastMsgText = "",
+  lastScoreText = "",
+  lastZoneText = "",
+  lastHudText = "",
+  lastDashText = "",
+  lastUseReady = false,
+  lastUseText = "";
+type Pred = {
+  at: number;
+  baseJumps: number;
+  baseDiving: boolean;
+  baseDash: number;
+  y: number;
+  vy: number;
+  jumps: number;
+  diving: boolean;
+  dash: number;
+};
+let pred: Pred | undefined;
 const items = {
   boost: "加速",
   shield: "护盾",
@@ -293,21 +352,55 @@ function update(frame: Frame) {
   me = watching
     ? frame.players[0]
     : frame.players.find((p) => p.id === frame.id);
-  $("#watch").hidden = !live || !!me;
-  $("footer").hidden = watching;
-  document.body.classList.toggle("watching", watching);
+  if (pred) {
+    if (
+      !me ||
+      watching ||
+      at - pred.at > 150 ||
+      me.speed === 0 ||
+      me.jumps !== pred.baseJumps ||
+      me.diving !== pred.baseDiving ||
+      me.dash > pred.baseDash
+    ) {
+      pred = undefined;
+    }
+  }
+  const watchHidden = !live || !!me;
+  if (watchHidden !== lastWatchHidden) {
+    lastWatchHidden = watchHidden;
+    watchBtn.hidden = watchHidden;
+  }
+  if (watching !== lastFooterHidden) {
+    lastFooterHidden = watching;
+    footerEl.hidden = watching;
+  }
+  if (watching !== lastWatchingClass) {
+    lastWatchingClass = watching;
+    document.body.classList.toggle("watching", watching);
+  }
   capture(frame, me?.id);
   updateParty(frame, previous, me, watching);
   updateForecast(frame, !!me);
   updateCup(frame, me, watching, previous, beep);
   updateMail(frame, me, prev, watching);
   effects(frame, previous, me);
-  $("main").hidden = !!me;
-  $("#exit").hidden = $("#hud").hidden = !me;
-  document.body.classList.toggle("playing", !!me);
-  $("#status").classList.add("ok");
-  $("#status span").textContent =
-    frame.players.filter((p) => !p.bot).length + " 人在跑";
+  const playing = !!me;
+  if (playing !== lastPlayingClass) {
+    lastPlayingClass = playing;
+    mainEl.hidden = playing;
+    exitBtn.hidden = hudEl.hidden = !playing;
+    document.body.classList.toggle("playing", playing);
+    syncSize();
+  }
+  if (!lastStatusOk) {
+    lastStatusOk = true;
+    statusEl.classList.add("ok");
+  }
+  const statusText = frame.players.filter((p) => !p.bot).length + " 人在跑";
+  if (statusText !== lastStatusText) {
+    lastStatusText = statusText;
+    statusSpan.textContent = statusText;
+  }
   start.disabled = false;
   const rows = distanceBoard
     ? frame.players
@@ -334,25 +427,61 @@ function update(frame: Frame) {
         "</small><b></b>";
       avatar(row.querySelector("canvas")!, p.color);
       row.querySelector("span")!.textContent = p.name;
-      rankRows.set(p.id, row);
+      rankRows.set(p.id, {
+        row,
+        em: row.querySelector("em")!,
+        b: row.querySelector("b")!,
+        order: "",
+        rank: "",
+        val: "",
+        holder: false,
+        pinned: false,
+        receiving: false,
+      });
       board.append(row);
     });
   }
   rows.forEach((p, i) => {
-    const row = rankRows.get(p.id)!;
-    row.style.order = String(i);
-    row.classList.toggle("holder", p.id === frame.party.carrier);
-    row.classList.toggle("pinned", p.id === pinned);
-    row.classList.toggle("receiving", !!p.incoming);
-    row.querySelector("em")!.textContent = String(
-      distanceBoard ? i + 1 : cupRank(rows, p),
-    );
-    row.querySelector("b")!.textContent = distanceBoard
+    const entry = rankRows.get(p.id)!;
+    const order = String(i);
+    if (order !== entry.order) {
+      entry.order = order;
+      entry.row.style.order = order;
+    }
+    const holder = p.id === frame.party.carrier;
+    if (holder !== entry.holder) {
+      entry.holder = holder;
+      entry.row.classList.toggle("holder", holder);
+    }
+    const isPinned = p.id === pinned;
+    if (isPinned !== entry.pinned) {
+      entry.pinned = isPinned;
+      entry.row.classList.toggle("pinned", isPinned);
+    }
+    const receiving = !!p.incoming;
+    if (receiving !== entry.receiving) {
+      entry.receiving = receiving;
+      entry.row.classList.toggle("receiving", receiving);
+    }
+    const rank = String(distanceBoard ? i + 1 : cupRank(rows, p));
+    if (rank !== entry.rank) {
+      entry.rank = rank;
+      entry.em.textContent = rank;
+    }
+    const val = distanceBoard
       ? Math.max(0, Math.floor(p.x / 10)) + "m"
       : p.score + "分";
+    if (val !== entry.val) {
+      entry.val = val;
+      entry.b.textContent = val;
+    }
   });
-  $("#msg").textContent =
+  const msgText =
     me && !me.incoming ? me.mail || frame.party.announcement || me.msg : "";
+  if (msgText !== lastMsgText) {
+    lastMsgText = msgText;
+    msgEl.textContent = msgText;
+  }
   if (me) {
     if (
       prev?.id === me.id &&
@@ -364,9 +493,13 @@ function update(frame: Frame) {
     else if (prev?.id === me.id && me.coins > prev.coins) beep(810, 1450);
     if (prev && me.slow > prev.slow) beep(215, 70, 0.25);
     if (me.item && me.item !== prev?.item) beep(550, 1280, 0.2);
-    $("strong").textContent = me.score + " 分";
+    const scoreText = me.score + " 分";
+    if (scoreText !== lastScoreText) {
+      lastScoreText = scoreText;
+      scoreEl.textContent = scoreText;
+    }
     const level = stage(me.x);
-    $("#zone").textContent =
+    const zoneText =
       "第 " +
       (level + 1) +
       " 关 · " +
@@ -374,7 +507,11 @@ function update(frame: Frame) {
       " · " +
       Math.max(0, Math.floor(me.x / 10)) +
       "m";
-    $("#hud span").textContent =
+    if (zoneText !== lastZoneText) {
+      lastZoneText = zoneText;
+      zoneEl.textContent = zoneText;
+    }
+    const hudText =
       "第 " +
       cupRank(frame.players, me) +
       " 名　● " +
@@ -391,20 +528,42 @@ function update(frame: Frame) {
               : me.boost
                 ? "加速"
                 : "");
+    if (hudText !== lastHudText) {
+      lastHudText = hudText;
+      hudSpan.textContent = hudText;
+    }
     // 雷暴剩余时间可能短于冷却时间，只有两者重叠的部分按双倍计算。
     const { weather } = frame;
     const saved =
       weather.kind === "storm" && weather.phase === "active"
         ? Math.min(weather.remaining, me.cooldown / 2)
         : 0;
-    $("[data-act=dash] span").textContent = me.cooldown
+    const dashText = me.cooldown
       ? "冷却 " + Math.ceil(me.cooldown - saved) + "s"
       : "冲刺";
-    $("[data-act=use]").classList.toggle("ready", !!me.item);
-    $("[data-act=use] span").textContent = items[me.item];
+    if (dashText !== lastDashText) {
+      lastDashText = dashText;
+      dashSpan.textContent = dashText;
+    }
+    const useReady = !!me.item;
+    if (useReady !== lastUseReady) {
+      lastUseReady = useReady;
+      useBtn.classList.toggle("ready", useReady);
+    }
+    const useText = items[me.item];
+    if (useText !== lastUseText) {
+      lastUseText = useText;
+      useSpan.textContent = useText;
+    }
   } else {
-    $("[data-act=dash] span").textContent = "冲刺";
-    $("[data-act=use] span").textContent = items[""];
+    if (lastDashText !== "冲刺") {
+      lastDashText = "冲刺";
+      dashSpan.textContent = "冲刺";
+    }
+    if (lastUseText !== items[""]) {
+      lastUseText = items[""];
+      useSpan.textContent = items[""];
+    }
   }
 }
 function connect() {
@@ -417,8 +576,15 @@ function connect() {
   ws.onclose = () => {
     syncMusic("fish", 0, false);
     start.disabled = true;
-    $("#status").classList.remove("ok");
-    $("#status span").textContent = "重连中";
+    if (lastStatusOk) {
+      lastStatusOk = false;
+      statusEl.classList.remove("ok");
+    }
+    if (lastStatusText !== "重连中") {
+      lastStatusText = "重连中";
+      statusSpan.textContent = "重连中";
+    }
+    pred = undefined;
     setTimeout(connect, 950);
   };
 }
@@ -432,16 +598,121 @@ function nextTarget() {
 }
 initMail(nextTarget);
 connect();
+function projectY(
+  p: Player,
+  dt: number,
+  platforms: Frame["platforms"],
+  lunar: boolean,
+  activeWeather: string | undefined,
+  diving: boolean,
+  y0: number,
+  vy0: number,
+) {
+  if (p.speed === 0 || (vy0 === 0 && p.jumps === 0)) return y0;
+  const g =
+    (lunar ? 1080 : 1550) *
+    (p.balloon > 0 && !diving ? 0.7 : 1) *
+    (diving
+      ? 1
+      : activeWeather === "typhoon"
+        ? 0.62
+        : activeWeather === "meteor"
+          ? 1.3
+          : 1);
+  let y = y0 + vy0 * dt - 0.5 * g * dt * dt;
+  const x = p.x + p.speed * dt;
+  if (vy0 - g * dt <= 0) {
+    const plat = platforms.find((v) => x >= v.x && x <= v.x + v.w);
+    if (plat && y0 >= plat.y && y <= plat.y) y = plat.y;
+  }
+  if ((lunar || p.balloon > 0 || p.spring > 0 || activeWeather === "typhoon") && y > 300) {
+    y = 300;
+  }
+  return y;
+}
 function action(type: string) {
   if (!me || watching || dialog.open) return;
   send(type === "sendGift" && me.incoming ? "catchGift" : type);
-  if (type === "dive" && me.jumps > 0 && !me.diving) beep(670, 100, 0.16);
-  if (
-    type === "jump" &&
-    me.jumps < (state?.party.kind === "moon" && state.party.active ? 3 : 2)
-  )
-    beep(300 + me.jumps * 150, 850);
-  if (type === "dash" && !me.cooldown) beep(120, 960, 0.2);
+  const now = performance.now();
+  const lunar = !!(state?.party.kind === "moon" && state.party.active);
+  const activeWeather =
+    state?.weather.phase === "active" ? state.weather.kind : undefined;
+  const curJumps = pred ? pred.jumps : me.jumps;
+  const curDiving = pred ? pred.diving : me.diving;
+  const curDash = pred ? pred.dash : me.dash;
+  const dtCur = pred
+    ? Math.max(0, Math.min(0.1, (now - pred.at) / 1000))
+    : Math.max(0, Math.min(0.1, (now - at) / 1000));
+  const curY =
+    state && me.speed > 0
+      ? projectY(
+          me,
+          dtCur,
+          state.platforms,
+          lunar,
+          activeWeather,
+          curDiving,
+          pred ? pred.y : me.y,
+          pred ? pred.vy : me.vy,
+        )
+      : me.y;
+  const curVy = pred ? pred.vy : me.vy;
+  if (type === "dive" && curJumps > 0 && !curDiving) {
+    beep(670, 100, 0.16);
+    if (me.speed > 0) {
+      pred = {
+        at: now,
+        baseJumps: me.jumps,
+        baseDiving: me.diving,
+        baseDash: me.dash,
+        y: curY,
+        vy: -950,
+        jumps: curJumps,
+        diving: true,
+        dash: curDash,
+      };
+    }
+  }
+  if (type === "jump" && !curDiving && curJumps < (lunar ? 3 : 2)) {
+    beep(300 + curJumps * 150, 850);
+    if (me.speed > 0) {
+      let vy = lunar
+        ? [565, 470, 380][curJumps]
+        : curJumps === 0
+          ? 615
+          : 550;
+      if (activeWeather === "blizzard") vy *= 0.88;
+      if (me.balloon > 0 && curJumps === 0) vy *= 1.2;
+      if (me.spring > 0) vy *= 1.15;
+      pred = {
+        at: now,
+        baseJumps: me.jumps,
+        baseDiving: me.diving,
+        baseDash: me.dash,
+        y: curY,
+        vy,
+        jumps: curJumps + 1,
+        diving: false,
+        dash: curDash,
+      };
+    }
+  }
+  if (type === "dash" && !me.cooldown) {
+    beep(120, 960, 0.2);
+    if (me.speed > 0) {
+      pred = {
+        at: now,
+        baseJumps: me.jumps,
+        baseDiving: me.diving,
+        baseDash: me.dash,
+        y: curY,
+        vy: curVy,
+        jumps: curJumps,
+        diving: curDiving,
+        dash: 0.55,
+      };
+    }
+  }
   if (type === "use" && me.item) beep(800, 300);
 }
 window.onkeydown = (e) => {
@@ -466,12 +737,22 @@ window.onkeydown = (e) => {
     action(type);
   }
 };
-canvas.onpointerdown = () => action("jump");
+canvas.onpointerdown = (e) => {
+  if (me && !watching && !dialog.open) {
+    e.preventDefault();
+    action("jump");
+  }
+};
 document.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((el) => {
   el.onpointerdown = (e) => {
     e.preventDefault();
+    el.classList.add("pressed");
     action(el.dataset.act!);
   };
+  const clear = () => el.classList.remove("pressed");
+  el.addEventListener("pointerup", clear);
+  el.addEventListener("pointercancel", clear);
+  el.addEventListener("pointerleave", clear);
   el.onclick = (e) => {
     if (!e.detail) action(el.dataset.act!);
   };
@@ -479,31 +760,29 @@ document.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((el) => {
 const names = document.createElement("div");
 names.id = "names";
 canvas.after(names);
+const labelRects: { x: number; y: number }[] = [];
+const nameTags: {
+  el: HTMLElement;
+  text: string;
+  color: string;
+  transform: string;
+}[] = [];
 const zones = ["落日天台", "月光街区", "极光之城"];
 function stage(x: number) {
   return Math.max(0, Math.floor(x / 5000));
 }
 function render(now: number) {
   const t = now / 1000,
-    dt = Math.max(0, Math.min(0.075, (now - at) / 1000));
-  // 使用旋转前的布局尺寸，让角色名和赛道始终使用同一坐标系。
-  const width = canvas.clientWidth,
-    height = canvas.clientHeight;
+    dt = Math.max(0, Math.min(0.1, (now - at) / 1000));
+  if (!viewW || !viewH) syncSize();
+  const width = viewW,
+    height = viewH;
   if (!width || !height) {
     requestAnimationFrame(render);
     return;
   }
-  const ratio = width / height;
-  const w = Math.round(
-      me
-        ? Math.min(930, Math.max(340, ratio * 355))
-        : Math.min(970, Math.max(205, ratio * 344)),
-    ),
-    h = Math.round(w / ratio);
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-  }
+  const w = canvas.width,
+    h = canvas.height;
   const base = Math.round(h * (me ? 0.72 : 0.8)),
     cam = me ? (me.x + me.speed * dt) * 0.5 - w * 0.28 : 0;
 
@@ -526,37 +805,94 @@ function render(now: number) {
   } else {
     scenery(c, state, base, cam, t, now < feastUntil, me.jumps > 0, dt);
     drawEffects(c, w, h, base, cam, t);
-    const topScore = Math.max(...state.players.map((p) => p.score));
-    const labels: { x: number; y: number }[] = [];
-    for (const p of [...state.players.filter((p) => p !== me), me]) {
+    let topScore = 0;
+    for (let i = 0; i < state.players.length; i++) {
+      if (state.players[i].score > topScore) topScore = state.players[i].score;
+    }
+    const lunar = state.party.kind === "moon" && state.party.active;
+    const activeWeather =
+      state.weather.phase === "active" ? state.weather.kind : undefined;
+    labelRects.length = 0;
+    const drawPlayer = (p: Player) => {
+      const isMe = p === me;
+      const pDt = isMe && pred ? Math.max(0, Math.min(0.1, (now - pred.at) / 1000)) : dt;
+      const py = projectY(
+        p,
+        pDt,
+        state!.platforms,
+        lunar,
+        activeWeather,
+        isMe && pred ? pred.diving : p.diving,
+        isMe && pred ? pred.y : p.y,
+        isMe && pred ? pred.vy : p.vy,
+      );
       const x = (p.x + p.speed * dt) / 2 - cam,
-        y = base - (p.y + p.vy * dt) / 2;
-      if (x < 0 || x > w) continue;
-      runnerSprite(c, state, p, x, y, t);
+        y = base - py / 2;
+      if (x < 0 || x > w) return;
+      if (isMe && pred) {
+        const viewMe = {
+          ...p,
+          vy: pred.vy,
+          jumps: pred.jumps,
+          diving: pred.diving,
+          dash: pred.dash,
+        };
+        runnerSprite(c, state!, viewMe, x, y, t);
+      } else {
+        runnerSprite(c, state!, p, x, y, t);
+      }
       const lx = Math.max(36, Math.min(width - 36, (x * width) / w));
       let ly = Math.round(((y - (p.cosmetic ? 29 : 23)) * height) / h) - 21;
       while (
-        labels.some((l) => Math.abs(l.x - lx) < 78 && Math.abs(l.y - ly) < 21)
+        labelRects.some(
+          (l) => Math.abs(l.x - lx) < 78 && Math.abs(l.y - ly) < 21,
+        )
       )
         ly -= 22;
       ly = Math.max(2, ly);
-      labels.push({ x: lx, y: ly });
-      const tag =
-        (names.children[visible++] as HTMLElement) ??
-        names.appendChild(document.createElement("span"));
+      labelRects.push({ x: lx, y: ly });
+      let tag = nameTags[visible];
+      if (!tag) {
+        const el = document.createElement("span");
+        names.appendChild(el);
+        tag = { el, text: "", color: "", transform: "" };
+        nameTags.push(tag);
+      }
+      visible++;
       const label =
         (p.id === pinned ? "◎ " : "") +
         (p.score === topScore && p.score > 0 ? "♛ " : "") +
-        (p.id === state.id ? "▼ 我" : p.name);
-      if (tag.textContent !== label) tag.textContent = label;
-      tag.style.color =
-        p === me ? "#ffdf57" : p.id === pinned ? "#57ffe5" : colors[p.color];
-      tag.style.transform =
+        (p.id === state!.id ? "▼ 我" : p.name);
+      if (tag.text !== label) {
+        tag.text = label;
+        tag.el.textContent = label;
+      }
+      const col = isMe
+        ? "#ffdf57"
+        : p.id === pinned
+          ? "#57ffe5"
+          : colors[p.color];
+      if (tag.color !== col) {
+        tag.color = col;
+        tag.el.style.color = col;
+      }
+      const tf =
         "translate(" + Math.round(lx) + "px," + ly + "px) translateX(-50%)";
+      if (tag.transform !== tf) {
+        tag.transform = tf;
+        tag.el.style.transform = tf;
+      }
+    };
+    for (let i = 0; i < state.players.length; i++) {
+      const p = state.players[i];
+      if (p !== me) drawPlayer(p);
     }
+    drawPlayer(me);
     if (me.ink > 0) inkSplash(c, w, h, t, me.ink);
   }
-  while (names.children.length > visible) names.lastElementChild!.remove();
+  while (nameTags.length > visible) {
+    nameTags.pop()!.el.remove();
+  }
   requestAnimationFrame(render);
 }
 requestAnimationFrame(render);

@@ -59,6 +59,7 @@ const detail = panel.querySelector("small")!;
 const timer = panel.querySelector("time")!;
 const bar = panel.querySelector("i")!;
 let preview: WeatherFrame | undefined;
+let lastTimerText = "";
 function paint(canvas: HTMLCanvasElement, kind: WeatherKind) {
   const c = canvas.getContext("2d")!;
   c.clearRect(0, 0, canvas.width, canvas.height);
@@ -106,9 +107,13 @@ export function updateForecast(
     detail.textContent = forecasts[kind][1];
     cue(warning ? "forecast" : "weather");
   }
-  timer.textContent = warning
+  const timerText = warning
     ? (Math.ceil(remaining * 10) / 10).toFixed(1) + "s 后"
     : Math.ceil(remaining) + "s";
+  if (timerText !== lastTimerText) {
+    lastTimerText = timerText;
+    timer.textContent = timerText;
+  }
   bar.style.transform = "scaleX(" + remaining / duration + ")";
 }
 

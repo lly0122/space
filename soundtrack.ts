@@ -110,6 +110,7 @@ function soundEngine(ctx: AudioContext) {
   let theme: Theme | undefined;
   let epoch = 0,
     next = 0;
+  let lastBeepAt = 0;
 
   function stop() {
     if (!bus) return;
@@ -118,7 +119,8 @@ function soundEngine(ctx: AudioContext) {
     old.gain.setTargetAtTime(0, ctx.currentTime, 0.012);
     window.setTimeout(() => {
       old.disconnect();
-      if (!bus && !theme) void ctx.suspend().catch(() => {});
+      if (!bus && !theme && performance.now() - lastBeepAt > 250)
+        void ctx.suspend().catch(() => {});
     }, 80);
   }
 
@@ -142,6 +144,10 @@ function soundEngine(ctx: AudioContext) {
       const hat = ctx.createBufferSource();
       hat.buffer = noise;
       hat.connect(gain);
+      hat.onended = () => {
+        hat.disconnect();
+        gain.disconnect();
+      };
       hat.start(time, 0, length);
       return;
     }
@@ -154,6 +160,10 @@ function soundEngine(ctx: AudioContext) {
       source.frequency.value = 440 * 2 ** ((pitch - 69) / 12);
     }
     source.connect(gain);
+    source.onended = () => {
+      source.disconnect();
+      gain.disconnect();
+    };
     source.start(time);
     source.stop(time + length);
   }
@@ -229,29 +239,69 @@ function soundEngine(ctx: AudioContext) {
       note(ctx.currentTime + 0.06 * i, pitch, 0.22, 0.045, "triangle"),
     );
   }
-  return { ctx, stop, sync, signal };
+  function fxBeep(freq: number, end: number, duration = 0.12) {
+    lastBeepAt = performance.now();
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    const t = ctx.currentTime;
+    o.type = "square";
+    o.frequency.value = freq;
+    o.frequency.exponentialRampToValueAtTime(end, t + duration);
+    g.gain.value = 0.038;
+    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    o.connect(g).connect(ctx.destination);
+    o.onended = () => {
+      o.disconnect();
+      g.disconnect();
+    };
+    o.start(t);
+    o.stop(t + duration);
+  }
+  return { ctx, stop, sync, signal, fxBeep };
 }
 
 let engine: ReturnType<typeof soundEngine> | undefined;
 let enabled = false;
+let soundEnabled = true;
+function ensureEngine() {
+  if (engine) return engine;
+  const Audio =
+    window.AudioContext ||
+    (window as Window & { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!Audio) return undefined;
+  try {
+    engine = soundEngine(new Audio());
+  } catch {
+    /* 音频不可用时仍可继续比赛 */
+  }
+  return engine;
+}
+export function setSound(on: boolean) {
+  soundEnabled = on;
+  enabled = on;
+  if (!on) engine?.stop();
+}
+export function beep(freq: number, end: number, duration = 0.12) {
+  if (!soundEnabled || document.hidden) return;
+  const e = ensureEngine();
+  if (!e) return;
+  try {
+    e.fxBeep(freq, end, duration);
+  } catch {
+    /* 音频不可用时忽略 */
+  }
+}
 export function setMusic(on: boolean) {
+  soundEnabled = on;
   enabled = on;
   if (!on || document.hidden) {
     engine?.stop();
     return;
   }
-  const Audio =
-    window.AudioContext ||
-    (window as Window & { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!Audio) return;
-  try {
-    engine ??= soundEngine(new Audio());
-    if (engine.ctx.state !== "running")
-      void engine.ctx.resume().catch(() => {});
-  } catch {
-    /* 音频不可用时仍可继续比赛 */
-  }
+  const e = ensureEngine();
+  if (e && e.ctx.state !== "running") void e.ctx.resume().catch(() => {});
 }
 export function syncMusic(kind: Theme, remaining: number, racing: boolean) {
   if (!engine || !enabled) return;

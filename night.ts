@@ -25,13 +25,31 @@ export const themes = {
 export let preview: Kind = "fish";
 export let feastUntil = 0;
 const objective = document.getElementById("objective")!;
+const objectiveTitle = objective.querySelector("b")!;
+const objectiveSpan = objective.querySelector("span")!;
 const icon = objective.querySelector("canvas")!;
 const cheer = document.querySelector<HTMLButtonElement>("#cheer")!;
 const ballot = document.getElementById("ballot")!;
+const ballotTitle = ballot.querySelector("div")!;
 const buttons = ballot.querySelectorAll("button");
+const ballotItems = [...buttons].map((btn) => ({
+  btn,
+  span: btn.querySelector("span")!,
+  b: btn.querySelector("b")!,
+}));
+const diveBtn = document.querySelector<HTMLButtonElement>("[data-act=dive]")!;
+const jumpSpan = document.querySelector("[data-act=jump] span")!;
 const previewButtons =
   document.querySelectorAll<HTMLButtonElement>("[data-preview]");
 const slogan = document.getElementById("slogan")!;
+let lastBodyKind = "",
+  lastObjTitle = "",
+  lastObjHint = "",
+  lastJumpText = "",
+  lastAir = false,
+  lastBallotTitle = "",
+  lastCheerDisabled = false,
+  lastCheerText = "";
 function token(canvas: HTMLCanvasElement, kind: Kind) {
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, 44, 34);
@@ -90,7 +108,10 @@ export function updateParty(
     token(icon, p.kind);
     icon.dataset.kind = p.kind;
   }
-  document.body.dataset.kind = p.kind;
+  if (lastBodyKind !== p.kind) {
+    lastBodyKind = p.kind;
+    document.body.dataset.kind = p.kind;
+  }
   const holder = frame.players.find((q) => q.id === p.carrier);
   const ready = remaining > 27;
   let hint = "";
@@ -115,26 +136,52 @@ export function updateParty(
   } else if (p.kind === "dragon")
     hint = "饭团 " + p.fed + "/" + p.target + " · 喂饱 " + p.feasts + " 次";
   else hint = "三段跳 · 已摘 " + focus.partyCount + " 枚";
-  objective.querySelector("b")!.textContent =
-    themes[p.kind].name + "　+" + focus.partyPoints;
-  objective.querySelector("span")!.textContent = hint;
-  const dive = document.querySelector<HTMLButtonElement>("[data-act=dive]")!;
-  dive.classList.toggle("air", focus.jumps > 0 && !focus.diving);
-  document.querySelector("[data-act=jump] span")!.textContent =
-    p.active && p.kind === "moon" ? "月球三段跳" : "跳跃 / 二段跳";
+  const objTitle = themes[p.kind].name + "　+" + focus.partyPoints;
+  if (objTitle !== lastObjTitle) {
+    lastObjTitle = objTitle;
+    objectiveTitle.textContent = objTitle;
+  }
+  if (hint !== lastObjHint) {
+    lastObjHint = hint;
+    objectiveSpan.textContent = hint;
+  }
+  const air = focus.jumps > 0 && !focus.diving;
+  if (air !== lastAir) {
+    lastAir = air;
+    diveBtn.classList.toggle("air", air);
+  }
+  const jumpText = p.active && p.kind === "moon" ? "月球三段跳" : "跳跃 / 二段跳";
+  if (jumpText !== lastJumpText) {
+    lastJumpText = jumpText;
+    jumpSpan.textContent = jumpText;
+  }
   if (!ballot.hidden) {
-    ballot.querySelector("div")!.textContent =
-      "下轮投票 " + Math.ceil(remaining - 2) + "s";
-    buttons.forEach((b, i) => {
-      b.setAttribute("aria-pressed", String(i === frame.myVote));
-      b.querySelector("span")!.textContent = themes[p.choices[i]].name;
-      b.querySelector("b")!.textContent = String(p.votes[i]);
+    const bt = "下轮投票 " + Math.ceil(remaining - 2) + "s";
+    if (bt !== lastBallotTitle) {
+      lastBallotTitle = bt;
+      ballotTitle.textContent = bt;
+    }
+    ballotItems.forEach(({ btn, span, b }, i) => {
+      const pressed = String(i === frame.myVote);
+      if (btn.getAttribute("aria-pressed") !== pressed)
+        btn.setAttribute("aria-pressed", pressed);
+      const name = themes[p.choices[i]].name;
+      if (span.textContent !== name) span.textContent = name;
+      const votes = String(p.votes[i]);
+      if (b.textContent !== votes) b.textContent = votes;
     });
   }
   if (watching) {
-    cheer.disabled = p.cheer > 0;
-    cheer.textContent =
-      p.cheer > 0 ? "♥ " + Math.ceil(p.cheer) + "s" : "♥ 撒爱心";
+    const disabled = p.cheer > 0;
+    if (disabled !== lastCheerDisabled) {
+      lastCheerDisabled = disabled;
+      cheer.disabled = disabled;
+    }
+    const ct = p.cheer > 0 ? "♥ " + Math.ceil(p.cheer) + "s" : "♥ 撒爱心";
+    if (ct !== lastCheerText) {
+      lastCheerText = ct;
+      cheer.textContent = ct;
+    }
   }
   if (prev && prev.round === frame.round) {
     const before = prev.party;

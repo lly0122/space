@@ -74,7 +74,12 @@ export function capture(frame: Frame, id?: string) {
     if (p.stars > old.stars) consider(5, "空中摘星");
     if (p.dash > old.dash) consider(3, "闪电冲刺");
   }
-  if (recording.length < 620) recording.push({ frame, id, when: now });
+  if (last && now - last.when < 40) {
+    last.frame = frame;
+    if (best.index === recording.length) best.index = recording.length - 1;
+  } else if (recording.length < 620) {
+    recording.push({ frame, id, when: now });
+  }
 }
 
 export function playClip(dialog: HTMLDialogElement) {

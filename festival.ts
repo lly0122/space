@@ -847,22 +847,30 @@ function feastDragon(
   c.restore();
 }
 
-function moonFestival(c: C, w: number, h: number, cam: number, t: number) {
-  rect(c, "#1016518f", 0, 0, w, h);
-  const x = Math.round(w * 0.75);
-  const y = Math.round(h * 0.39);
-  const radius = Math.round(Math.min(w * 0.078, h * 0.12));
+let planetRadius = -1;
+let planetCache: HTMLCanvasElement | undefined;
+function getPlanet(radius: number) {
+  if (planetCache && planetRadius === radius) return planetCache;
+  planetRadius = radius;
   const ringWidth = radius * 1.92;
   const ringHeight = radius * 0.35;
-  c.strokeStyle = "#d1c6ffab";
-  c.lineWidth = 1.8;
-  c.beginPath();
-  c.ellipse(x, y + 4, ringWidth, ringHeight, -0.29, Math.PI, Math.PI * 2);
-  c.stroke();
+  const pad = Math.ceil(ringWidth) + 8;
+  const el = document.createElement("canvas");
+  el.width = pad * 2;
+  el.height = pad * 2;
+  const sc = el.getContext("2d")!;
+  sc.imageSmoothingEnabled = false;
+  const cx = pad,
+    cy = pad;
+  sc.strokeStyle = "#d1c6ffab";
+  sc.lineWidth = 1.8;
+  sc.beginPath();
+  sc.ellipse(cx, cy + 4, ringWidth, ringHeight, -0.29, Math.PI, Math.PI * 2);
+  sc.stroke();
   for (let dy = -radius; dy < radius; dy++) {
     const half = Math.floor(Math.sqrt(radius * radius - dy * dy));
     rect(
-      c,
+      sc,
       dy < -radius * 0.41
         ? "#e6dcfc"
         : dy < 0
@@ -870,29 +878,40 @@ function moonFestival(c: C, w: number, h: number, cam: number, t: number) {
           : dy < radius * 0.59
             ? "#a0abec"
             : "#818bd7",
-      x - half,
-      y + dy,
+      cx - half,
+      cy + dy,
       2 * half + 1,
       1,
     );
     if (dy % 5 === 0)
       rect(
-        c,
+        sc,
         "#5e70c949",
-        x - Math.floor(half * 0.78),
-        y + dy,
+        cx - Math.floor(half * 0.78),
+        cy + dy,
         Math.floor(half * 1.76),
         1,
       );
   }
-  c.strokeStyle = "#f2dfffdf";
-  c.beginPath();
-  c.ellipse(x, y + 4, ringWidth, ringHeight, -0.29, 0, Math.PI);
-  c.stroke();
-  c.strokeStyle = "#76a6ec9c";
-  c.beginPath();
-  c.ellipse(x, y + 6, ringWidth * 1.05, ringHeight * 1.08, -0.29, 0, Math.PI);
-  c.stroke();
+  sc.strokeStyle = "#f2dfffdf";
+  sc.beginPath();
+  sc.ellipse(cx, cy + 4, ringWidth, ringHeight, -0.29, 0, Math.PI);
+  sc.stroke();
+  sc.strokeStyle = "#76a6ec9c";
+  sc.beginPath();
+  sc.ellipse(cx, cy + 6, ringWidth * 1.05, ringHeight * 1.08, -0.29, 0, Math.PI);
+  sc.stroke();
+  planetCache = el;
+  return el;
+}
+
+function moonFestival(c: C, w: number, h: number, cam: number, t: number) {
+  rect(c, "#1016518f", 0, 0, w, h);
+  const x = Math.round(w * 0.75);
+  const y = Math.round(h * 0.39);
+  const radius = Math.round(Math.min(w * 0.078, h * 0.12));
+  const planet = getPlanet(radius);
+  c.drawImage(planet, x - planet.width / 2, y - planet.height / 2);
   for (let i = 0; i < 32; i++) {
     const sx = wrap(i * 67 - cam * 0.03, w);
     const sy = 0.075 * h + wrap(i * 89, Math.floor(h * 0.5));

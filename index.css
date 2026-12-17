@@ -29,8 +29,10 @@ button:active {
 button:disabled {
   opacity: 0.65;
 }
-button:hover {
-  filter: brightness(1.13);
+@media (hover: hover) {
+  button:hover {
+    filter: brightness(1.13);
+  }
 }
 [hidden] {
   display: none !important;

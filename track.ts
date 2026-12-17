@@ -14,6 +14,25 @@ const hazardTips = {
   vent: "急坠 +18",
   meteor: "贴地通过",
 };
+const tipBadges = new Map<string, HTMLCanvasElement>();
+function tipBadge(text: string, warning: boolean) {
+  const key = (warning ? "w:" : "a:") + text;
+  let el = tipBadges.get(key);
+  if (!el) {
+    el = document.createElement("canvas");
+    el.width = 54;
+    el.height = 16;
+    const sc = el.getContext("2d")!;
+    sc.fillStyle = "#241b49";
+    sc.fillRect(0, 0, 54, 16);
+    sc.fillStyle = warning ? "#ffb260" : "#fff4bd";
+    sc.font = "bold 10px Microsoft YaHei, sans-serif";
+    sc.textAlign = "center";
+    sc.fillText(text, 27, 12, 52);
+    tipBadges.set(key, el);
+  }
+  return el;
+}
 
 export function scenery(
   c: C,
@@ -33,15 +52,11 @@ export function scenery(
   if (zone) {
     c.fillStyle = zone === 1 ? "#07126767" : "#00798252";
     c.fillRect(0, 0, w, h);
+    c.fillStyle = "#e3fff99a";
+    const hgt = zone === 1 ? 3 : 1;
     for (let i = 0; i < 52; i++) {
       const x = (((i * 53 - cam * 0.34 - t * 12) % w) + w) % w;
-      c.fillStyle = "#e3fff99a";
-      c.fillRect(
-        Math.round(x),
-        Math.round((i * 137 + t * 28) % h),
-        1,
-        zone === 1 ? 3 : 1,
-      );
+      c.fillRect(Math.round(x), Math.round((i * 137 + t * 28) % h), 1, hgt);
     }
   }
   festival(
@@ -92,19 +107,11 @@ export function scenery(
     if (x < -40 || x > w + 40) continue;
     drawHazard(c, trap.kind, x, y, clock, trap.warning);
     if (x < w * 0.21 || x > w - 24) continue;
-    c.save();
-    c.fillStyle = "#241b49";
-    c.fillRect(x - 27, y + 10, 54, 16);
-    c.fillStyle = trap.warning ? "#ffb260" : "#fff4bd";
-    c.font = "bold 10px Microsoft YaHei, sans-serif";
-    c.textAlign = "center";
-    c.fillText(
-      trap.warning ? "即将启动" : hazardTips[trap.kind],
-      x,
-      y + 22,
-      52,
+    c.drawImage(
+      tipBadge(trap.warning ? "即将启动" : hazardTips[trap.kind], trap.warning),
+      x - 27,
+      y + 10,
     );
-    c.restore();
   }
 }
 

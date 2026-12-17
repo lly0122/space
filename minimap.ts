@@ -5,6 +5,7 @@ const map = document.querySelector<HTMLCanvasElement>("#map")!;
 const gap = document.querySelector<HTMLElement>("#gap")!;
 const c = map.getContext("2d")!;
 export let pinned = "";
+let lastLabel = "";
 export function pin(id: string) {
   pinned = id === pinned ? "" : id;
 }
@@ -87,6 +88,9 @@ export function drawMap(
     }
   }
   const label = (watching ? "领跑者" : "我") + " · " + raceGap(players, focus);
-  gap.textContent = label;
-  map.setAttribute("aria-label", label);
+  if (label !== lastLabel) {
+    lastLabel = label;
+    gap.textContent = label;
+    map.setAttribute("aria-label", label);
+  }
 }
